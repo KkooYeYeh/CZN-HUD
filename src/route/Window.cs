@@ -39,12 +39,44 @@ class TargetWindow {
  }
 }
 // The panel never activates the game or sends input. Only its own answers are clickable.
+static class RouteLayer {
+ [StructLayout(LayoutKind.Sequential,Pack=1)]
+ struct Blend {public byte op,flags,alpha,format;}
+ [DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleDC(IntPtr dc);
+ [DllImport("gdi32.dll")]static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
+ [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
+ [DllImport("gdi32.dll")]static extern bool DeleteDC(IntPtr dc);
+ [DllImport("user32.dll",SetLastError=true)]
+ static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dest,ref Point location,ref Size size,
+    IntPtr source,ref Point origin,int key,ref Blend blend,int flags);
+ internal static bool PresentLayer(Form form,Func<Size,Bitmap> render){
+  Point location=form.Location,origin=Point.Empty;
+  Size size=form.ClientSize;
+  if(size.Width<1||size.Height<1)return false;
+  using(var image=render(size)){
+   IntPtr dc=CreateCompatibleDC(IntPtr.Zero);
+   if(dc==IntPtr.Zero)return false;
+   IntPtr bitmap=IntPtr.Zero,old=IntPtr.Zero;
+   try{
+    bitmap=image.GetHbitmap(Color.FromArgb(0));
+    old=SelectObject(dc,bitmap);
+    var blend=new Blend{alpha=255,format=1};
+    return UpdateLayeredWindow(form.Handle,IntPtr.Zero,ref location,ref size,dc,ref origin,0,ref blend,2);
+   }finally{
+    if(old!=IntPtr.Zero)SelectObject(dc,old);
+    if(bitmap!=IntPtr.Zero)DeleteObject(bitmap);
+    DeleteDC(dc);
+   }
+  }
+ }
+}
+
 sealed class PriorityPanel:Form {
- public static readonly string[] Labels={"점수 기준","전투","미확인","엘리트 전투","기타","휴식","시즌 전용","상점","일반 전투"};
+ public static readonly string[] Labels={"없음","전투","미확인","엘리트 전투","기타","휴식","시즌 전용","상점","일반 전투"};
  public Func<int[],bool> Commit;
  readonly Dictionary<Rectangle,string> buttons=new Dictionary<Rectangle,string>();
  public int[] Draft=new int[4];
- int[] saved=new int[4];
+ int[] saved=new[]{1,0,0,0};
  int slot;
  public bool Open;
  bool failed;
@@ -56,7 +88,7 @@ sealed class PriorityPanel:Form {
   BackColor=Color.FromArgb(13,28,45);
  }
  protected override bool ShowWithoutActivation{get{return true;}}
- protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08000080;return p;}}
+ protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08080080;return p;}}
  protected override void WndProc(ref Message m){
   if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
   if(m.Msg==0x84){
@@ -77,6 +109,7 @@ sealed class PriorityPanel:Form {
   if(id=="open"){Draft=(int[])saved.Clone();slot=0;Open=true;}
   else if(!Open)return;
   else if(id=="cancel"){Open=false;}
+  else if(id=="sortie")Draft[3]^=Route.SortieGoal;
   else if(id=="elite")Draft[3]^=1;
   else if(id=="unknown")Draft[3]^=2;
   else if(id=="apply"){
@@ -87,7 +120,7 @@ sealed class PriorityPanel:Form {
    if(index==0||Draft[index-1]>0)slot=index;
   }else if(id.StartsWith("v")){
    int value=Int32.Parse(id.Substring(1));
-   if(value==0){for(int j=slot;j<3;j++)Draft[j]=0;return;}
+   if(value==0){if(slot==0)return;for(int j=slot;j<3;j++)Draft[j]=0;return;}
    int old=Array.IndexOf(Draft,value,0,3);
    if(old>=0&&old<slot)return;
    if(old>slot)Draft[old]=Draft[slot];
@@ -101,82 +134,174 @@ sealed class PriorityPanel:Form {
   if(area.IsEmpty||TargetWindow.Active()!=area){Dismiss();return;}
   bool changed=!saved.SequenceEqual(ranks);
   game=area;saved=(int[])ranks.Clone();
-  int row=Math.Max(25,Math.Min(62,area.Height/23));
-  int width=Math.Min((int)(area.Width*.81),row*(Open?30:saved[3]!=0?20:14));
-  int height=row*(Open?3:1);
-  var box=new Rectangle(area.Right-width-area.Width/50,area.Bottom-height-area.Height/80,width,height);
+  var box=BoxFor(area);
   if(Visible&&Bounds==box&&!changed&&pressed!=null)return;
   if(Bounds!=box){Bounds=box;changed=true;buttons.Clear();}
-  if(!Visible){Show();changed=true;}
-  if(changed||needsPaint){Invalidate();Update();needsPaint=false;}
+  if(!Visible||changed||needsPaint){
+   if(!RouteLayer.PresentLayer(this,RenderMenu)){Hide();needsPaint=true;return;}
+   if(!Visible)Show();
+   needsPaint=false;
+  }
+ }
+ internal Rectangle BoxFor(Rectangle area){
+  int row=Math.Max(19,(int)Math.Round(Math.Min(62,area.Height/23.0)*.70));
+  int units=Open?30:saved[3]!=0?25:14;
+  int width=Math.Min((int)(area.Width*.567),row*units);
+  int height=row*(Open?3:1);
+  return new Rectangle(area.Right-width-area.Width/50,area.Bottom-height-area.Height/80,width,height);
  }
  bool needsPaint;
- protected override void OnPaint(PaintEventArgs e){Draw(e.Graphics,ClientRectangle);}
+ internal Bitmap RenderMenu(Size size){
+  var image=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+  try{
+   using(var g=Graphics.FromImage(image))Draw(g,new Rectangle(Point.Empty,size));
+   return image;
+  }catch{image.Dispose();throw;}
+ }
+ internal static void Flame(Graphics g,float cx,float cy,float h){
+  var state=g.Save();
+  try{
+   g.TranslateTransform(cx,cy);g.ScaleTransform(h/24,h/24);
+   using(var path=new GraphicsPath()){
+    path.AddBezier(0,-12, -1,-5, 6,-6, 5,0);
+    path.AddBezier(5,0, 7,-1, 7,-3, 7,-5);
+    path.AddBezier(7,-5, 15,9, 3,13, 0,11);
+    path.AddBezier(0,11, -11,11, -11,2, -7,-4);
+    path.AddBezier(-7,-4, -7,0, -5,1, -5,1);
+    path.AddBezier(-5,1, -6,-6, -2,-10, 0,-12);
+    using(var violet=new SolidBrush(Color.FromArgb(216,146,255)))g.FillPath(violet,path);
+    g.FillPolygon(Brushes.White,new[]{new PointF(0,-3),new PointF(4,5),new PointF(0,11),new PointF(-4,5)});
+   }
+  }finally{g.Restore(state);}
+ }
  public void Draw(Graphics g,Rectangle r){
   buttons.Clear();int row=r.Height/(Open?3:1);
-  var accent=Color.FromArgb(86,241,198);
-  using(var font=new Font("맑은 고딕",Math.Max(10,Math.Min(row*.42f,r.Width/(Open?68f:saved[3]!=0?48f:34f))),FontStyle.Bold,GraphicsUnit.Pixel))
-  using(var bg=new SolidBrush(BackColor)){
-   g.FillRectangle(bg,r);
+  g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+  g.SmoothingMode=SmoothingMode.AntiAlias;
+  float em=Math.Max(9,Math.Min(row*.46f,r.Width/(Open?66f:saved[3]!=0?53f:34f)));
+  using(var font=new Font("맑은 고딕",em,FontStyle.Bold,GraphicsUnit.Pixel))
+  using(var bg=new SolidBrush(BackColor))
+  using(var pen=new Pen(Color.White))
+  using(var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter}){
    Action<Rectangle,string,string,bool> button=(box,id,label,on)=>{
-    box.Inflate(-2,-2);
-    bg.Color=on?accent:Color.FromArgb(32,59,80);g.FillRectangle(bg,box);
-    var color=id==""?Color.FromArgb(142,159,172):on?BackColor:Color.White;
-    TextRenderer.DrawText(g,label,font,box,color,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+    bool goal=Open&&box.Y==r.Y,sortie=id=="sortie";
+    // 30% opacity for panel backgrounds, separate strokes and solid text.
+    bg.Color=Color.FromArgb(77,goal?(on?Color.FromArgb(161,52,255):Color.FromArgb(105,71,163)):
+     on?Color.FromArgb(40,218,184):Color.FromArgb(37,72,106));
+    g.FillRectangle(bg,box);
+    pen.Color=goal?(on?Color.FromArgb(255,211,146,255):Color.FromArgb(154,161,129,214)):
+     on?Color.FromArgb(234,79,243,199):Color.FromArgb(110,100,153,196);
+    pen.Width=on&&row>=30?2:1;
+    g.DrawRectangle(pen,box.Left+1,box.Top+1,box.Width-2,box.Height-2);
     if(id!="")buttons[box]=id;
+    var text=new RectangleF(box.X+1,box.Y,box.Width-2,box.Height);
+    if(sortie){
+     float h=em*1.26f;
+     float x=box.Left+(box.Width-g.MeasureString(label,font).Width-h)/2;
+     Flame(g,x+h/2,box.Top+box.Height/2,h);
+     text.X+=h*.6f;
+    }
+    var color=id==""?Color.FromArgb(163,183,203):on&&!goal?Color.FromArgb(125,255,220):Color.White;
+    using(var brush=new SolidBrush(Color.FromArgb(228,2,8,25))){
+     text.Offset(1,1);g.DrawString(label,font,brush,text,format);
+     text.Offset(-1,-1);brush.Color=color;g.DrawString(label,font,brush,text,format);
+    }
    };
    if(!Open){
-    string label=saved[0]==0?Labels[0]:String.Join(" › ",saved.Take(3).Where(v=>v>0).Select(v=>Labels[v]));
+    string label=String.Join(" › ",saved.Take(3).Where(v=>v>0).Select(v=>Labels[v]));
+    if((saved[3]&Route.SortieGoal)!=0)label+="  ·  출격";
     if((saved[3]&1)!=0)label+="  ·  엘리트 3+";
     if((saved[3]&2)!=0)label+="  ·  미확인 3+";
     button(r,"open","우선순위   "+label+"  ▴",false);return;
    }
-   int half=r.Width/2;
-   bool elite=(Draft[3]&1)!=0,unknown=(Draft[3]&2)!=0;
-   button(new Rectangle(0,0,half,row),"elite",(elite?"[켜짐]  ":"[꺼짐]  ")+"엘리트 전투 3회 이상",elite);
-   button(new Rectangle(half,0,r.Width-half,row),"unknown",(unknown?"[켜짐]  ":"[꺼짐]  ")+"미확인 구역 3회 이상",unknown);
+   int a=r.Width*28/100,b=(r.Width+a)/2;
+   bool active=(Draft[3]&Route.SortieGoal)!=0,elite=(Draft[3]&1)!=0,unknown=(Draft[3]&2)!=0;
+   button(new Rectangle(0,0,a,row),"sortie",(active?"[켜짐]  ":"[꺼짐]  ")+"출격 모드",active);
+   button(new Rectangle(a,0,b-a,row),"elite",(elite?"[켜짐]  ":"[꺼짐]  ")+"엘리트 전투 3회 이상",elite);
+   button(new Rectangle(b,0,r.Width-b,row),"unknown",(unknown?"[켜짐]  ":"[꺼짐]  ")+"미확인 구역 3회 이상",unknown);
    int w=r.Width/5;
    for(int j=0;j<3;j++){
     bool enabled=j==0||Draft[j-1]>0;
-    string label=Draft[j]==0&&j>0?"없음":Labels[Draft[j]];
+    string label=Labels[Draft[j]];
     button(new Rectangle(j*w,row,w,row),enabled?"s"+j:"",(j+1)+"순위  "+label,slot==j);
    }
    button(new Rectangle(3*w,row,w,row),"cancel","취소",false);
    button(new Rectangle(4*w,row,r.Width-4*w,row),"apply",failed?"저장 실패 · 재시도":"적용·저장",true);
-   int col=0;
+   int col=0,count=Labels.Length-(slot==0?1:0);
    foreach(int j in new[]{0,1,8,3,2,7,5,6,4}){
-    int left=r.Width*col/Labels.Length;col++;
+    if(slot==0&&j==0)continue;
+    int left=r.Width*col/count;col++;
     bool used=j>0&&Draft.Take(slot).Contains(j);
-    button(new Rectangle(left,2*row,r.Width*col/Labels.Length-left,row),used?"":"v"+j,j==0&&slot>0?"없음":Labels[j],Draft[slot]==j);
+    button(new Rectangle(left,2*row,r.Width*col/count-left,row),used?"":"v"+j,Labels[j],Draft[slot]==j);
    }
   }
  }
 }
 static class Badge {
+ // The full map and minimap share the same strip. Wrap only between complete fields.
+ static void PaintHint(Graphics g,Rectangle r,Route path,Font font,float scale){
+  Color mint=Color.FromArgb(125,255,220),amber=Color.FromArgb(255,213,126);
+  Color accent=path.Global?mint:amber;
+  int pad=(int)Math.Ceiling(13*scale),gap=(int)Math.Ceiling(22*scale);
+  int x=r.Left+(int)(r.Width*.024),y=r.Top+(int)(r.Height*(path.Mini?.61:.146));
+  int limit=Math.Max(1,r.Width-2*(x-r.Left)-2*pad);
+  int row=(int)Math.Ceiling(36*scale),icon=(int)Math.Ceiling(24*scale);
+  var hint=String.IsNullOrEmpty(path.GoalText)?path.Hint:path.Hint.Replace(path.GoalText,path.GoalText.Replace(" / ","  ·  "));
+  var parts=hint.Split(new[]{"  ·  "},StringSplitOptions.RemoveEmptyEntries);
+  var cells=new List<Rectangle>();
+  int left=0,line=0,width=0;
+  using(var fmt=new StringFormat{LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter})
+  using(var edge=new Pen(Color.FromArgb(145,accent),Math.Max(1f,scale))){
+   foreach(string part in parts){
+    int w=Math.Min(limit,(int)Math.Ceiling(g.MeasureString(part,font).Width)+(part.StartsWith("카오스 앵커")?icon:0));
+    if(left>0&&left+w>limit){line++;left=0;}
+    cells.Add(new Rectangle(x+pad+left,y+line*row,w,row));
+    width=Math.Max(width,left+w);left+=w+gap;
+   }
+   var box=new Rectangle(x,y,width+2*pad,(line+1)*row);
+   RouteMark.Frame(g,box,accent,scale);
+   for(int i=0;i<parts.Length;i++){
+    var cell=cells[i];var label=parts[i];int cy=cell.Y+row/2;
+    if(cell.X>x+pad){
+     int div=cell.X-gap/2;
+     edge.Color=Color.FromArgb(145,188,217,239);
+     g.DrawLine(edge,div,cell.Y+row/4,div,cell.Bottom-row/4);
+    }
+    Color color=i==0?accent:Color.White;
+    if(label.StartsWith("카오스 앵커")){
+     if(label.StartsWith("카오스 앵커 파괴 완료")){
+      color=mint;
+      using(var tick=new Pen(mint,Math.Max(2f,scale*2.6f))){
+       tick.LineJoin=LineJoin.Round;
+       g.DrawLines(tick,new[]{new PointF(cell.X,cy),new PointF(cell.X+5*scale,cy+5*scale),new PointF(cell.X+15*scale,cy-6*scale)});
+      }
+     }else{
+      PriorityPanel.Flame(g,cell.X+icon*.38f,cy,21*scale);
+      color=label.StartsWith("카오스 앵커 파괴")?Color.FromArgb(233,209,255):amber;
+     }
+     cell.X+=icon;cell.Width-=icon;
+    }
+    RouteMark.Text(g,cell,label,font,color,scale,fmt);
+   }
+  }
+ }
  public static void Paint(Graphics g,Rectangle r,Route path){
   if(String.IsNullOrEmpty(path.Hint))return;
   float scale=Math.Max(.72f,Math.Min(1.45f,r.Width/1920f));
-  using(var font=new Font("맑은 고딕",17*scale,FontStyle.Bold,GraphicsUnit.Pixel))
-  using(var dark=new SolidBrush(Color.FromArgb(10,26,42)))
-  using(var accent=new SolidBrush(path.Global?Color.FromArgb(74,246,199):Color.FromArgb(255,207,100)))
-  using(var edge=new Pen(accent,3*scale)){
-   int height=(int)(40*scale),w=(int)g.MeasureString(path.Hint,font).Width+34;
-   int x=r.X+(int)(r.Width*.024),y=r.Y+(int)(r.Height*(path.Mini?.61:.146));
-   g.FillRectangle(dark,x,y,w,height);g.FillRectangle(accent,x,y,5,height);
-   g.DrawString(path.Hint,font,accent,x+15,y+7*scale);
+  using(var font=new Font("맑은 고딕",17*scale,FontStyle.Bold,GraphicsUnit.Pixel)){
+   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+   g.SmoothingMode=SmoothingMode.AntiAlias;
+   PaintHint(g,r,path,font,scale);
    if(!path.HasPick)return;
    foreach(int number in path.FirstNumbers.Concat(path.SecondNumbers)){
-   if(number<1||number>path.Arrows.Count)continue;
-   bool primary=number==path.Number,alt=path.SecondNumbers.Contains(number);
-   accent.Color=primary?Route.PickRed:alt?Color.FromArgb(255,195,87):Color.FromArgb(74,246,199);
-   edge.Color=primary?Route.PickEdge:accent.Color;
-   edge.Width=(primary?4:3)*scale;
-   var p=path.Arrows[number-1];int ax=r.X+p.X*r.Width/2560,ay=r.Y+p.Y*r.Height/1440;
-   float k=r.Width/2560f;
-   g.DrawRectangle(edge,ax-48*k,ay-40*k,104*k,127*k);
-   string txt=number+(primary?"번 추천":alt?"번 차선":"번 동점");int bw=(int)g.MeasureString(txt,font).Width+24;
-   int left=ax-(int)(55*k)-bw;
-   g.FillRectangle(accent,left,ay-height/2,bw,height);g.DrawString(txt,font,primary?Brushes.White:dark,left+12,ay-height/2+7*scale);
+    if(number<1||number>path.Arrows.Count)continue;
+    bool primary=number==path.Number,alt=path.SecondNumbers.Contains(number);
+    Color accent=RouteMark.Accent(primary,alt);
+    var p=path.Arrows[number-1];int ax=r.X+p.X*r.Width/2560,ay=r.Y+p.Y*r.Height/1440;
+    float k=r.Width/2560f;
+    var target=new RectangleF(ax-48*k,ay-40*k,104*k,127*k);
+    RouteMark.Target(g,target,accent,scale,primary);
+    RouteMark.Tag(g,r,new Point((int)(target.Left-9*scale),ay),number+"번",primary?"추천":alt?"차선":"동점",font,accent,scale,false);
    }
   }
  }
@@ -204,24 +329,33 @@ class Glass:Form{
  }
  public Glass(){
   FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-  BackColor=Color.Fuchsia;TransparencyKey=BackColor;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;
+  AutoScaleMode=AutoScaleMode.None;
  }
  protected override bool ShowWithoutActivation{get{return true;}}
  protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x080800A0;return p;}}
  protected override void WndProc(ref Message msg){
   if(msg.Msg==0x84){msg.Result=new IntPtr(-1);return;}base.WndProc(ref msg);
  }
- protected override void OnPaint(PaintEventArgs e){
-  if(PathMap!=null){PathMap.Draw(e.Graphics,ClientRectangle,null,true);Badge.Paint(e.Graphics,ClientRectangle,PathMap);}
-
+ // A color key cannot represent translucent backgrounds. Blend the whole route once per change.
+ internal Bitmap RenderRoute(Size size){
+  var image=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+  try{
+   using(var g=Graphics.FromImage(image)){
+    var area=new Rectangle(Point.Empty,size);
+    g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+    PathMap.Draw(g,area,null,true);
+    Badge.Paint(g,area,PathMap);
+   }
+   return image;
+  }catch{image.Dispose();throw;}
  }
  public void Place(Rectangle r,Route path){
   if(r.IsEmpty||r!=TargetWindow.Active()|| path==null){Hide();return;}
   if(Visible&&Bounds==r&&SameDrawing(PathMap,path))return;
   PathMap=path;
   if(Bounds!=r)Bounds=r;
+  if(!RouteLayer.PresentLayer(this,RenderRoute)){Hide();return;}
   if(!Visible)Show();
-  Invalidate();Update();
  }
 }
 class Board:Control{

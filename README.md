@@ -1,10 +1,14 @@
 # Chaos Navigation
 
-A route planner and achievement tracker for Chaos Zero Nightmare on Windows.
+A route planner and achievement tracker for Chaos Zero Nightmare on Windows x64.
 
 [Download the latest release](https://github.com/KkooYeYeh/ChaosNavigation/releases/latest)
 
-- **Full Edition** — Plan routes, track Season 6 achievements, and record your choices in unknown areas.
-- **Route Edition** — Plan routes only.
+Download the **ChaosNavigation** ZIP under **Assets** and extract it. Both editions and their Korean HTML guides are included. Run one of these applications:
 
-Download one of the two application ZIP files under **Assets**, extract it, and run the application. The interface and included HTML guide are in Korean.
+- **Chaos Achievements.exe** (Full Edition) — Plan routes, track Season 6 achievements, and record choices in unknown areas. Text recognition requires Korean OCR.
+- **Chaos Navigation.exe** (Route Edition) — Plan routes without achievement tracking or OCR.
+
+Both editions support Sortie Mode, which prioritizes routes through at least one Chaos Anchor per floor when possible.
+
+Use **Achievements Update.exe** to apply a shared `.cnlist` catalog to the Full Edition. When upgrading, close the app and keep the existing data folders alongside the new executables.

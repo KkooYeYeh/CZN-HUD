@@ -8,18 +8,18 @@ using System.Runtime.InteropServices;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
-[assembly:System.Reflection.AssemblyTitle("카오스 네비게이션 전용판")]
-[assembly:System.Reflection.AssemblyProduct("카오스 네비게이션 전용판")]
-[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly:System.Reflection.AssemblyTitle("Chaos Navigation")]
+[assembly:System.Reflection.AssemblyProduct("Chaos Navigation")]
+[assembly:System.Reflection.AssemblyVersion("1.0.7.0")]
 class Node{
- public bool Shop,Ingredient,Cutlery;
+ public bool Shop,Ingredient,Cutlery,Sortie;
  public int Points(int[] w){return w[Kind==5?8:Kind]+((Kind==2||Kind==4)&&w.Length>10?w[10]:0)+(Shop&&Kind>=2&&Kind!=6?w[6]:0);}
- public string Label{get{return Route.Names[Kind]+(Shop&&Kind>=2&&Kind!=6?"+상점":"");}}
+ public string Label{get{return Route.Names[Kind]+(Shop&&Kind>=2&&Kind!=6?"+상점":"")+(Sortie?"+앵커":"");}}
  public float X,Y;public int Kind;public List<Node> Next=new List<Node>();
  public Node(float x,float y,int k){X=x;Y=y;Kind=k;}
  public PointF At(Rectangle r){return new PointF(r.Left+X*r.Width,r.Top+Y*r.Height);}
 }
-// Memoize each tile for at most 4 x 4 states. Only visits up to the
+// Memoize each tile for at most 4 x 4 x 2 states. Only visits up to the
 // requested minimum influence the condition rank, never visits beyond it.
 sealed class RoutePlan {
  sealed class Step { public Node Tile; public Step Next; public long Value; }
@@ -29,22 +29,25 @@ sealed class RoutePlan {
  readonly int goals;
  public readonly List<Node> Path=new List<Node>();
  public readonly Dictionary<Node,long> Values=new Dictionary<Node,long>();
- Step Search(Node n,int elite,int unknown,bool root){
-  int key=elite*4+unknown;
+ Step Search(Node n,int elite,int unknown,bool passed,bool root){
+  bool marked=(goals&Route.SortieGoal)!=0&&(passed||n.Sortie);
+  int key=elite*4+unknown+(marked?16:0);
   Step[] table;
-  if(!memo.TryGetValue(n,out table))memo[n]=table=new Step[goals==0?1:16];
+  if(!memo.TryGetValue(n,out table))memo[n]=table=new Step[goals==0?1:(goals&Route.SortieGoal)!=0?32:16];
   if(table[key]!=null)return table[key];
   var best=table[key]=new Step{Tile=n,Value=long.MinValue};
   if(finish(n)){
    // Completed conditions, then least total deficit, then the ordinary score.
    int met=(elite==3?1:0)+(unknown==3?1:0);
-   best.Value=(long)(met*7+elite+unknown)<<32;
+   // The ordinary condition rank is at most 20. A single marked visit
+   // outranks every unmarked route, without rewarding additional visits.
+   best.Value=(long)((marked?32:0)+met*7+elite+unknown)<<32;
    return best;
   }
   foreach(var t in n.Next){
    int e=elite+(((goals&1)!=0&&t.Kind==4&&elite<3)?1:0);
    int u=unknown+(((goals&2)!=0&&t.Kind==3&&unknown<3)?1:0);
-   var tail=Search(t,e,u,false);
+   var tail=Search(t,e,u,marked,false);
    if(tail.Value==long.MinValue)continue;
    long value=tail.Value+t.Points(weight);
    if(root)Values[t]=value;
@@ -52,27 +55,101 @@ sealed class RoutePlan {
   }
   return best;
  }
- public RoutePlan(Route r,Node start,Func<Node,bool> end,int elite=0,int unknown=0){
+ public RoutePlan(Route r,Node start,Func<Node,bool> end,int elite=0,int unknown=0,bool visitedSortie=false){
   weight=r.Weight;finish=end;goals=r.Goals;
   int e=(goals&1)==0?0:Math.Min(3,elite),u=(goals&2)==0?0:Math.Min(3,unknown);
-  var first=Search(start,e,u,true);
+  var first=Search(start,e,u,visitedSortie,true);
   if(first.Value==long.MinValue)return;
   for(var step=first;step!=null;step=step.Next)Path.Add(step.Tile);
   r.Score=Path.Skip(1).Sum(t=>t.Points(weight));
   r.GoalText="";
   if(goals==0)return;
   var labels=new List<string>();
+  if((goals&Route.SortieGoal)!=0){
+   bool passed=visitedSortie||start.Sortie;
+   bool planned=Path.Any(t=>t.Sortie);
+   labels.Add(passed?"카오스 앵커 파괴 완료":planned?"카오스 앵커 파괴":
+    Path.Last().Kind==1?"카오스 앵커 경유 불가 · 기존 순위 적용":"카오스 앵커 미확인 · 전체 지도 필요");
+  }
   Action<string,int,int> add=(name,done,kind)=>{
    int total=done+Path.Skip(1).Count(t=>t.Kind==kind);
    labels.Add(name+" "+total+"회"+(total<3?" ("+(3-total)+"회 부족)":""));
   };
   if((goals&1)!=0)add("엘리트",elite,4);
   if((goals&2)!=0)add("미확인",unknown,3);
-  r.GoalText="  ·  예상 "+String.Join(" / ",labels);
+  r.GoalText=((goals&Route.SortieGoal)!=0?"  ·  ":"  ·  예상 ")+String.Join(" / ",labels);
+ }
+}
+// Shared live overlay styling. The map editor keeps its solid selection colors.
+static class RouteMark {
+ internal static readonly Color Mint=Color.FromArgb(74,246,199),Gold=Color.FromArgb(255,195,87);
+ internal static Color Accent(bool primary,bool second){return primary?Route.PickEdge:second?Gold:Mint;}
+ internal static void Frame(Graphics g,Rectangle box,Color accent,float scale){
+  using(var fill=new SolidBrush(Color.FromArgb(77,37,72,106)))
+  using(var edge=new Pen(Color.FromArgb(170,accent),Math.Max(1f,scale))){
+   // Replace route pixels under the label, keeping the game itself visible through the fill.
+   var mode=g.CompositingMode;
+   try{g.CompositingMode=CompositingMode.SourceCopy;g.FillRectangle(fill,box);}
+   finally{g.CompositingMode=mode;}
+   g.DrawRectangle(edge,box.X,box.Y,box.Width-1,box.Height-1);
+   fill.Color=accent;
+   g.FillRectangle(fill,box.X,box.Y,Math.Max(2,(int)(3*scale)),box.Height);
+  }
+ }
+ internal static void Text(Graphics g,Rectangle cell,string label,Font font,Color color,float scale,StringFormat fmt){
+  using(var ink=new SolidBrush(Color.FromArgb(235,2,8,25))){
+   int d=Math.Max(1,(int)Math.Round(scale));
+   foreach(var delta in new[]{new Point(0,-d),new Point(-d,0),new Point(d,0),new Point(0,d)}){
+    var shadow=cell;shadow.Offset(delta);g.DrawString(label,font,ink,shadow,fmt);
+   }
+   ink.Color=color;g.DrawString(label,font,ink,cell,fmt);
+  }
+ }
+ // Center compact labels over tiles; align numbered options to the left of their targets.
+ internal static Rectangle Tag(Graphics g,Rectangle bounds,Point anchor,string prefix,string label,Font font,Color accent,float scale,bool tile,int limit=0){
+  int pad=(int)Math.Ceiling((tile?6:11)*scale),gap=(int)Math.Ceiling((tile?6:9)*scale);
+  int height=(int)Math.Ceiling((tile?25:36)*scale);
+  int lead=prefix.Length==0?0:(int)Math.Ceiling(g.MeasureString(prefix,font).Width);
+  int fixedWidth=2*pad+(lead==0?0:lead+2*gap);
+  int width=fixedWidth+(int)Math.Ceiling(g.MeasureString(label,font).Width);
+  if(limit>0&&width>limit){
+   label=label.Replace("엘리트 전투","엘리트").Replace("일반 전투","일반").Replace("시즌 전용","시즌").Replace("추천+상점","상점");
+   width=Math.Min(limit,fixedWidth+(int)Math.Ceiling(g.MeasureString(label,font).Width));
+  }
+  width=Math.Min(width,bounds.Width);
+  int left=anchor.X-(tile?width/2:width),top=anchor.Y-(tile?height:height/2);
+  var box=new Rectangle(Math.Max(bounds.Left,Math.Min(left,bounds.Right-width)),Math.Max(bounds.Top,Math.Min(top,bounds.Bottom-height)),width,height);
+  Frame(g,box,accent,scale);
+  using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter}){
+   int x=box.Left+pad+1;
+   if(lead>0){
+    Text(g,new Rectangle(x,box.Top,lead,height),prefix,font,accent,scale,fmt);
+    int div=x+lead+gap;
+    using(var pen=new Pen(Color.FromArgb(180,accent),Math.Max(1,scale)))
+     g.DrawLine(pen,div,box.Top+height/4,div,box.Bottom-height/4);
+    x=div+gap;
+   }
+   Text(g,new Rectangle(x,box.Top,Math.Max(1,box.Right-pad+1-x),height),label,font,lead==0?accent:Color.White,scale,fmt);
+  }
+  return box;
+ }
+ internal static void Target(Graphics g,RectangleF box,Color color,float scale,bool primary){
+  float weight=(primary?4:3)*scale,arm=Math.Min(box.Width,box.Height)*.21f;
+  using(var shadow=new Pen(Color.FromArgb(185,3,13,26),weight+2*scale))
+  using(var pen=new Pen(Color.FromArgb(175,color),Math.Max(1f,scale))){
+   float l=box.Left,t=box.Top,r=box.Right,b=box.Bottom;
+   g.DrawRectangle(shadow,l,t,box.Width,box.Height);
+   g.DrawRectangle(pen,l,t,box.Width,box.Height);
+   pen.Width=weight;pen.Color=color;
+   foreach(var corner in new[]{new PointF(l,t),new PointF(r,t),new PointF(l,b),new PointF(r,b)})
+    g.DrawLines(pen,new[]{new PointF(corner.X+(corner.X==l?arm:-arm),corner.Y),corner,
+      new PointF(corner.X,corner.Y+(corner.Y==t?arm:-arm))});
+  }
  }
 }
 class Route{
- public int Goals; // bit 0 = elite, bit 1 = unknown
+ public const int SortieGoal=4;
+ public int Goals; // bit 0 = elite, bit 1 = unknown, bit 2 = sortie
  public string GoalText="";
  static string RankName(int kind){return kind==10?"전투":Names[kind];}
  static readonly string[] ShortNames={"현재","목표","일반","미확","엘리트","휴식","상점","기타","휴식","시즌"};
@@ -85,7 +162,6 @@ class Route{
  public readonly List<Node> Top=new List<Node>(),Second=new List<Node>();
  public readonly List<int> FirstNumbers=new List<int>(),SecondNumbers=new List<int>();
  public bool ShowSecond=true;
- public static readonly Color PickRed=Color.FromArgb(201,30,53);
  public static readonly Color PickEdge=Color.FromArgb(255,70,82);
  // Number comes from Best[1], not the first tied row in screen order.
  public bool HasPick{get{return Mini&&StepBase==0&&Best.Count>1&&Number>0&&Number<=Arrows.Count&&FirstNumbers.Contains(Number);}}
@@ -139,7 +215,7 @@ class Route{
  }
  public void Remove(Node n){Nodes.Remove(n);foreach(var k in Nodes)k.Next.Remove(n);}
  public string Save(){
-  return (Auto?(Mini?"M|":"A|"):"")+String.Join(";",Nodes.Select(n=>(int)Math.Round(n.X*10000)+","+(int)Math.Round(n.Y*10000)+","+n.Kind+","+String.Join(".",n.Next.Select(t=>Nodes.IndexOf(t).ToString()))+(n.Ingredient&&n.Kind==9?",0,1":n.Shop?",1":"")));
+  return (Auto?(Mini?"M|":"A|"):"")+String.Join(";",Nodes.Select(n=>(int)Math.Round(n.X*10000)+","+(int)Math.Round(n.Y*10000)+","+n.Kind+","+String.Join(".",n.Next.Select(t=>Nodes.IndexOf(t).ToString()))+(n.Sortie?","+(n.Shop?"1":"0")+","+(n.Ingredient?"1":"0")+",1":n.Ingredient&&n.Kind==9?",0,1":n.Shop?",1":"")));
  }
  public void Read(string text){
   Mini=text.StartsWith("M|");Auto=Mini||text.StartsWith("A|");if(Auto)text=text.Substring(2);
@@ -151,6 +227,7 @@ class Route{
     var node=new Node(Int32.Parse(v[0])/10000f,Int32.Parse(v[1])/10000f,Int32.Parse(v[2]));
     if(node.X<0||node.X>1||node.Y<0||node.Y>1||node.Kind<0||node.Kind>=Names.Length)throw new Exception("지도 좌표 확인 필요");
     node.Ingredient=node.Kind==9&&v.Length>5&&v[5]=="1";
+    node.Sortie=v.Length>6&&v[6]=="1";
     node.Shop=!node.Ingredient&&v.Length>4&&v[4]=="1";next.Add(node);
    }
    for(int i=0;i<all.Count;i++)if(all[i][3]!="")foreach(var s in all[i][3].Split('.'))next[i].Next.Add(next[Int32.Parse(s)]);
@@ -159,10 +236,11 @@ class Route{
  }
  public void Draw(Graphics g,Rectangle r,Node selected,bool live){
   g.SmoothingMode=SmoothingMode.AntiAlias;
+  float zoom=live?Math.Max(.75f,Math.Min(1.5f,r.Width/2304f)):1f;
   using(var thin=new Pen(Color.FromArgb(143,170,191),2))
   using(var glow=new Pen(Color.FromArgb(16,31,47),9))
   using(var best=new Pen(Color.FromArgb(62,246,195),5))
-  using(var font=new Font("맑은 고딕",14,FontStyle.Bold,GraphicsUnit.Pixel))
+  using(var font=new Font("맑은 고딕",14*zoom,FontStyle.Bold,GraphicsUnit.Pixel))
   using(var dark=new SolidBrush(Color.FromArgb(17,31,48)))
   using(var light=new SolidBrush(Color.FromArgb(62,246,195))){
    best.EndCap=LineCap.ArrowAnchor;thin.EndCap=LineCap.ArrowAnchor;
@@ -184,16 +262,29 @@ class Route{
     bool primary=live&&HasPick&&n==Best[1];
     bool runner=Second.Contains(n),tie=!primary&&Top.Count>1&&Top.Contains(n);
     bool pick=Best.Contains(n)||tie||runner;if(live&&!pick)continue;
-    light.Color=primary?PickRed:runner?Color.FromArgb(255,195,87):Color.FromArgb(62,246,195);
+    light.Color=live?RouteMark.Accent(primary,runner):runner?RouteMark.Gold:Color.FromArgb(62,246,195);
     var p=n.At(r);int step=tie||runner?1:StepBase+Best.IndexOf(n);var str=(pick&&step>0?step+" ":"")+n.Label;
-    if(dense)str=ShortNames[n.Kind];
+    if(dense)str=ShortNames[n.Kind]+(n.Sortie?"·앵커":"");
     if(Mini&&r.Width<1550)str=pick?(step==0?"현":step.ToString()):Names[n.Kind].Substring(0,1);if(tie||runner)str=(runner?"차선":"동점")+(r.Width<1550&&Mini?"":" "+Names[n.Kind]);
     if(n.Shop&&(dense||tie||runner||Mini&&r.Width<1550))str+="+상점";
     if(primary)str=Number+"번 "+(r.Width<1550?(n.Shop?"추천+상점":"추천"):n.Label);
+    if(live){
+     int split=(primary||tie||runner||step>0)?str.IndexOf(' '):-1;
+     string prefix=split>0?str.Substring(0,split):"";
+     string caption=split>0?str.Substring(split+1):str;
+     float radius=10*zoom;
+     RouteMark.Tag(g,r,new Point((int)p.X,(int)(p.Y-radius-4*zoom)),prefix,caption,font,light.Color,zoom,true,(Mini?146:316)*r.Width/2560);
+     using(var ring=new Pen(Color.FromArgb(205,5,16,28),(primary?6:5)*zoom)){
+      g.DrawEllipse(ring,p.X-radius,p.Y-radius,2*radius,2*radius);
+      ring.Color=light.Color;ring.Width=(primary?4:3)*zoom;
+      g.DrawEllipse(ring,p.X-radius,p.Y-radius,2*radius,2*radius);
+     }
+     continue;
+    }
     var size=g.MeasureString(str,font);
     var box=new RectangleF(Math.Min(r.Right-size.Width-6,Math.Max(r.X,p.X-size.Width/2-3)),Math.Max(r.Y,p.Y-34),size.Width+6,23);
     if(!dense||r.Height>326){
-    g.FillRectangle(n==selected?Brushes.Gold:pick?light:dark,box);g.DrawString(str,font,primary?Brushes.White:n==selected||pick?dark:Brushes.White,box.X+3,box.Y+1);
+    g.FillRectangle(n==selected?Brushes.Gold:pick?light:dark,box);g.DrawString(str,font,n==selected||pick?dark:Brushes.White,box.X+3,box.Y+1);
     }
     if(dense&&pick){
      g.FillEllipse(n==selected?Brushes.Gold:light,p.X-12,p.Y-12,24,24);
@@ -201,7 +292,7 @@ class Route{
       g.DrawString(runner?"차":tie?"동":Best.IndexOf(n)==0?"현":Best.IndexOf(n).ToString(),font,dark,p,center);
      continue;
     }
-    using(var pen=new Pen(primary?PickEdge:n==selected?Color.Gold:pick?light.Color:Color.White,primary?4:3))g.DrawEllipse(pen,p.X-10,p.Y-10,20,20);
+    using(var pen=new Pen(n==selected?Color.Gold:pick?light.Color:Color.White,3))g.DrawEllipse(pen,p.X-10,p.Y-10,20,20);
    }
   }
  }
@@ -262,6 +353,21 @@ static class MapReader {
     if(j>=7&&j<=15)dot++;
    }
    return yellow>=225&&stem>=32&&dot>=4;
+  }
+  // Expanded map: a magenta flame above the white glyph and a violet
+  // lower edge. Never count the purple diamond itself as a sortie marker.
+  bool SortieBadge(int x,int y){
+   int tip=0,body=0,white=0,foot=0;
+   for(int dy=-94;dy<=-26;dy+=2)for(int dx=50;dx<=86;dx+=2){
+    int p=At(x+dx,y+dy),r=p>>16&255,g=p>>8&255,b=p&255;
+    if(b>=105&&r>=87&&b-g>35&&r-g>18){
+     if(dy<=-78&&Math.Abs(dx-68)<=13&&r+32>=b)tip++;
+     if(dy>=-74&&dy<=-34)body++;
+     if(dy>=-43&&b-r>22)foot++;
+    }
+    if(dy>=-74&&dy<=-32&&r>=135&&g>=125&&b>=145&&Math.Abs(r-g)<45&&b-g<58)white++;
+   }
+   return tip>=12&&body>=85&&white>=25&&foot>=18;
   }
   bool Shop(int x,int y,bool mini){
    // The mini-map uses a round cream badge. The larger sign is tilted.
@@ -459,7 +565,7 @@ static class MapReader {
      bool shop=k>=2&&!ingredient&&Shop(x,y,mini);
      if(ingredient)k=9;
      else if(k==9&&shop)k=8;
-     var n=new Node(x/2560f,y/1440f,k){Shop=shop,Ingredient=ingredient,Cutlery=fork};r.Nodes.Add(n);col.Add(y,n);
+     var n=new Node(x/2560f,y/1440f,k){Shop=shop,Ingredient=ingredient,Cutlery=fork,Sortie=!mini&&k!=1&&SortieBadge(x,y)};r.Nodes.Add(n);col.Add(y,n);
      foreach(var p in prev)if(Math.Abs(p.Key-y)<=2*dy&&Link(x-dx,p.Key,y,mini))p.Value.Next.Add(n);
     }
     // The final junction can be shared by several rows. Inspect it before
@@ -521,7 +627,10 @@ static class MapReader {
    if(candidates.Count!=1)throw new Exception("겹치는 구간이 부족하거나 중복됩니다. 같은 판에서 두 열 정도씩 겹치게 찍어 주세요.");
    var part=candidates[0];var next=Columns(part.Item1);remaining.Remove(part.Item1);
    for(int c=0;c<part.Item2;c++)for(int row=0;row<next[c].Count;row++)
-    cols[cols.Count-part.Item2+c][row].Shop|=next[c][row].Shop;
+   {
+    var target=cols[cols.Count-part.Item2+c][row];
+    target.Shop|=next[c][row].Shop;target.Sortie|=next[c][row].Sortie;
+   }
    for(int i=0;i<cols.Last().Count;i++)cols.Last()[i].Next=next[part.Item2-1][i].Next.ToList();
    cols.AddRange(next.Skip(part.Item2));
   }
@@ -548,7 +657,7 @@ sealed class Journey {
  public int Position {get{return current==null?-1:cols.FindIndex(c=>c.Contains(current));}}
  public bool Complete {get{return Count>0&&cols.Last().Any(n=>n.Kind==1);}}
  List<List<Node>> pendingMini;
- public void Clear(){cols.Clear();pendingMini=null;partial=null;current=null;counted=null;visitedE=visitedU=0;expected=null;gap=false;bossTail=null;misses=0;previous="";}
+ public void Clear(){cols.Clear();pendingMini=null;partial=null;current=null;counted=null;visitedE=visitedU=0;visitedSortie=false;expected=null;gap=false;bossTail=null;misses=0;previous="";}
  static string Sig(List<Node> c){return Cells(c,false);}
  static string Edges(List<Node> c){return LinksAt(c,false);}
  static int Row(Node n,bool mini){return (int)Math.Round((n.Y*1440-(mini?974:296))/(mini?90:216));}
@@ -590,6 +699,7 @@ sealed class Journey {
    real.Shop=cell.Shop=kind==8;
   }
   if(real.Kind!=cell.Kind)return false;
+  real.Sortie|=cell.Sortie;cell.Sortie=real.Sortie;
   real.Ingredient|=cell.Ingredient;cell.Ingredient=real.Ingredient;
   real.Shop=!real.Ingredient&&(real.Shop||cell.Shop);cell.Shop=real.Shop;
   return kind!=0;
@@ -674,7 +784,10 @@ sealed class Journey {
  void Splice(int at,List<List<Node>> incoming,int anchor){
   int cut=at+anchor;
   var first=cols[cut];
-  for(int i=0;i<first.Count;i++)first[i].Shop|=incoming[anchor][i].Shop;
+  for(int i=0;i<first.Count;i++){
+   first[i].Shop|=incoming[anchor][i].Shop;
+   first[i].Sortie|=incoming[anchor][i].Sortie;
+  }
   for(int k=0;k<first.Count;k++)first[k].Next=incoming[anchor][k].Next.ToList();
   cols.RemoveRange(cut+1,Count-cut-1);
   cols.AddRange(incoming.Skip(anchor+1));
@@ -824,6 +937,7 @@ sealed class Journey {
     var real=layer[a];var cell=view[k][a];
     if(k>left){
      if(real.Kind!=cell.Kind){real.Shop=false;real.Ingredient=false;}
+     real.Sortie|=cell.Sortie;
      real.Kind=cell.Kind;real.Shop|=cell.Shop;real.Ingredient|=cell.Ingredient;
     }
     real.Next=cell.Next.Select(t=>layers[k-left+1][view[k+1].IndexOf(t)]).ToList();
@@ -913,26 +1027,40 @@ sealed class Journey {
  }
  // Only confirmed pinned locations count. Panning and recalculation never advance visits.
  int visitedE,visitedU;
+ bool visitedSortie;
+ struct Visits {
+  public int Elite,Unknown;
+  public bool Sortie;
+ }
  Node counted;
  void Visit(Node n){
+  visitedSortie|=n.Sortie;
   if(n==counted)return;
   var start=counted??cols[0][0];
   // When frames were missed, count only visits guaranteed across all
   // connecting paths. The suggested route itself is never proof of a visit.
   if(start!=n){
-   var frontier=new Dictionary<Node,Point>{{start,Point.Empty}};
+   var frontier=new Dictionary<Node,Visits>{{start,new Visits{Sortie=start.Sortie}}};
    while(frontier.Count>0&&!frontier.ContainsKey(n)){
-    var next=new Dictionary<Node,Point>();
+    var next=new Dictionary<Node,Visits>();
     foreach(var pair in frontier)foreach(var t in pair.Key.Next){
-     var value=new Point(pair.Value.X+(t.Kind==4?1:0),pair.Value.Y+(t.Kind==3?1:0));
-     Point old;
-     if(next.TryGetValue(t,out old))value=new Point(Math.Min(value.X,old.X),Math.Min(value.Y,old.Y));
+     Visits value=pair.Value,old;
+     if(t.Kind==4)value.Elite++;
+     if(t.Kind==3)value.Unknown++;
+     value.Sortie|=t.Sortie;
+     if(next.TryGetValue(t,out old)){
+      value.Elite=Math.Min(value.Elite,old.Elite);
+      value.Unknown=Math.Min(value.Unknown,old.Unknown);
+      value.Sortie&=old.Sortie;
+     }
      next[t]=value;
     }
     frontier=next;
    }
-   Point confirmed;
-   if(frontier.TryGetValue(n,out confirmed)){visitedE+=confirmed.X;visitedU+=confirmed.Y;}
+   Visits confirmed;
+   if(frontier.TryGetValue(n,out confirmed)){
+    visitedE+=confirmed.Elite;visitedU+=confirmed.Unknown;visitedSortie|=confirmed.Sortie;
+   }
   }
   counted=n;
  }
@@ -976,7 +1104,7 @@ sealed class Journey {
    partial.Weight=(int[])r.Weight.Clone();partial.Goals=r.Goals;partial.Solve();path=partial.Best;
    r.GoalText=partial.GoalText;
   }else{
-   path=new RoutePlan(r,current,v=>v.Kind==1,visitedE,visitedU).Path;
+   path=new RoutePlan(r,current,v=>v.Kind==1,visitedE,visitedU,visitedSortie).Path;
    if(path.Count==0)return r;
   }
   int skip=start-first;
@@ -996,6 +1124,7 @@ sealed class Journey {
   pendingMini=null;
   // Commit badge corrections only after a unique, reachable match.
   bool corrected=false;
+  origin.Sortie|=seen[0][0].Sortie;
   var layer=new List<Node>{origin};
   for(int j=1;j<seen.Count;j++){
    layer=layer.SelectMany(t=>t.Next).Distinct().ToList();
@@ -1007,7 +1136,7 @@ sealed class Journey {
   }
   // Calculate from the actual position through the boss, then draw only the visible prefix.
   Visit(origin);
-  var plan=new RoutePlan(r,origin,v=>v.Kind==1,visitedE,visitedU);
+  var plan=new RoutePlan(r,origin,v=>v.Kind==1,visitedE,visitedU,visitedSortie);
   if(plan.Path.Count<2)return Notice(r,"보스까지 경로가 끊겼습니다. 확대 지도를 다시 확인하세요");
   var path=new List<Node>{seen[0][0]};
   for(int j=1;j<seen.Count&&j<plan.Path.Count;j++){
@@ -1090,7 +1219,6 @@ sealed class Journey {
   return result;
  }
 }
-
 sealed class TileProfile{
  public readonly int Badge,Meal,Diamond;
  public static readonly int[] Kinds={9,8,7,3,2,4};

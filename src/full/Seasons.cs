@@ -102,7 +102,7 @@ partial class Guide{
   rules=season.Data;PopulateGrid();UpdateSummary();
  }
  void UpdateSummary(){
-  Text="카오스 네비게이션  통합판 1.0.5   |   "+active;
+  Text="Chaos Achievements  통합판 1.0.7   |   "+active;
   totals.Text=Path.GetFileName(season.Dir)+"    "+ProgressText(season.Data);
   seasonTitle.Text="사용 중   "+active+"     "+ProgressText(season.Data);
   var lines=new List<string>{"시즌별 진행 현황", ""};
@@ -224,7 +224,7 @@ partial class Guide{
    ResetTrip();request++;alerts.ResetPending();lastTitle=shownTitle="";inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);map.Replace(null);
    lines.Clear();history.Clear();map.Pick=from=null;words.Clear();info.Clear();route.Read("");
    string msg=SyncState();ReloadLists();chaos.SelectedIndex=0;
-   LoadRanks("0,0,0,1,0");mode.SelectedIndex=0;SetValues(Route.Presets[0]);LoadPrefs();
+   LoadPrefs();
    Configure(panel);ShowSeason();status.Text=choiceLog.Error!=""?choiceLog.Error:msg;
   }finally{changing=false;}
  }

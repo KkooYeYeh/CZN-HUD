@@ -27,8 +27,8 @@ partial class Guide:Form{
   b.FlatAppearance.BorderColor=main?Teal:Color.FromArgb(198,211,222);
   b.Click+=delegate{try{click();}catch(Exception ex){Error(ex);}};return b;
  }
- static void Error(Exception e){MessageBox.Show(e.GetBaseException().Message,"카오스 네비게이션",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
- static bool Ask(string s){return MessageBox.Show(s,"카오스 네비게이션",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;}
+ static void Error(Exception e){MessageBox.Show(e.GetBaseException().Message,"카오스 도전과제",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+ static bool Ask(string s){return MessageBox.Show(s,"카오스 도전과제",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;}
  static FlowLayoutPanel Bar(params Control[] a){
   var f=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(4,3,4,3),WrapContents=true,Margin=new Padding(0)};
   f.Controls.AddRange(a);return f;
@@ -158,43 +158,48 @@ partial class Guide:Form{
  readonly CheckBox topText=Option("상단 과제 안내"),askDone=Option("선택 후 완료 확인"),showDone=Option("완료 과제·구역 표시");
  readonly TaskPanel panel=new TaskPanel(),preview=new TaskPanel();
  readonly Label status=L("로컬 모드  ·  파일로만 분석",500),summary=L("",780);
- readonly ComboBox kind=Combo(Route.Names,150,0),mode=Combo(new[]{"전투 우선","미확인 구역 우선","휴식 우선","최단 경로","일반 전투 우선","엘리트 전투 우선","직접 설정"},208,0);
- readonly ComboBox primary=Combo(PriorityPanel.Labels,152,0);
- readonly ComboBox secondary=Combo(new[]{"없음"}.Concat(PriorityPanel.Labels.Skip(1)).ToArray(),152,0);
- readonly ComboBox third=Combo(new[]{"없음"}.Concat(PriorityPanel.Labels.Skip(1)).ToArray(),152,0);
+ readonly ComboBox kind=Combo(Route.Names,150,0);
+ readonly ComboBox primary=Combo(PriorityPanel.Labels.Skip(1).ToArray(),152,0);
+ readonly ComboBox secondary=Combo(PriorityPanel.Labels,152,0);
+ readonly ComboBox third=Combo(PriorityPanel.Labels,152,0);
  static readonly int[] kinds={0,10,3,4,7,8,9,6,2};
- readonly CheckBox eliteGoal=Option("엘리트 전투 3회 이상"),unknownGoal=Option("미확인 구역 3회 이상");
+ // Rank IDs remain one-based on disk and in the overlay. Only ranks 2 and 3 allow zero.
+ int PrimaryId{get{return primary.SelectedIndex+1;}}
+ readonly CheckBox sortieGoal=Option("출격 모드"),eliteGoal=Option("엘리트 전투 3회 이상"),unknownGoal=Option("미확인 구역 3회 이상");
  readonly CheckBox showSecond=Option("차선 표시");
  void Priorities(){
   if(setting)return;
   setting=true;
   try{
-   bool ranked=primary.SelectedIndex>0;
-   if(!ranked||secondary.SelectedIndex==primary.SelectedIndex)secondary.SelectedIndex=0;
-   if(secondary.SelectedIndex==0||third.SelectedIndex==primary.SelectedIndex||third.SelectedIndex==secondary.SelectedIndex)third.SelectedIndex=0;
+   if(secondary.SelectedIndex==PrimaryId)secondary.SelectedIndex=0;
+   if(secondary.SelectedIndex==0||third.SelectedIndex==PrimaryId||third.SelectedIndex==secondary.SelectedIndex)third.SelectedIndex=0;
    third.Enabled=secondary.SelectedIndex>0;
-   secondary.Enabled=ranked;mode.Enabled=!ranked;
-   foreach(var n in weights)n.Enabled=!ranked;
-   route.Goals=(eliteGoal.Checked?1:0)|(unknownGoal.Checked?2:0);
+   route.Goals=(sortieGoal.Checked?Route.SortieGoal:0)|(eliteGoal.Checked?1:0)|(unknownGoal.Checked?2:0);
    route.ShowSecond=showSecond.Checked;
-   route.Weight=ranked?Route.Priority(kinds[primary.SelectedIndex],kinds[secondary.SelectedIndex],kinds[third.SelectedIndex]):PointWeights();
+   route.Weight=Route.Priority(kinds[PrimaryId],kinds[secondary.SelectedIndex],kinds[third.SelectedIndex]);
   }finally{setting=false;}
   Calculate();
  }
- int[] PointWeights(){return new[]{0,0}.Concat(weights.Select(n=>(int)n.Value)).ToArray();}
- string RankPrefs(){return primary.SelectedIndex+","+secondary.SelectedIndex+","+third.SelectedIndex+","+(showSecond.Checked?"1":"0")+","+route.Goals;}
+ // Retain the old first settings line for compatibility without exposing a score editor.
+ string legacyWeights=String.Join(",",Route.Presets[0]);
+ static int LegacyRank(string weights){
+  int[] presetIds={1,2,5,1,8,3};
+  for(int i=0;i<presetIds.Length;i++)if(weights==String.Join(",",Route.Presets[i]))return presetIds[i];
+  return 1;
+ }
+ string RankPrefs(){return PrimaryId+","+secondary.SelectedIndex+","+third.SelectedIndex+","+(showSecond.Checked?"1":"0")+","+route.Goals;}
  void LoadRanks(string value){
   string[] parts=value.Split(',');int a,b,c,goals=0;
-  if(parts.Length==5&&(!Int32.TryParse(parts[4],out goals)||goals<0||goals>3))return;
+  if(parts.Length==5&&(!Int32.TryParse(parts[4],out goals)||goals<0||goals>7))return;
   if((parts.Length!=4&&parts.Length!=5)||!Int32.TryParse(parts[2],out c)||c<0||c>=kinds.Length||!Int32.TryParse(parts[0],out a)||!Int32.TryParse(parts[1],out b)||a<0||b<0||a>=kinds.Length||b>=kinds.Length)return;
   setting=true;
-  try{primary.SelectedIndex=a;secondary.SelectedIndex=b;third.SelectedIndex=c;showSecond.Checked=parts[3]!="0";eliteGoal.Checked=(goals&1)!=0;unknownGoal.Checked=(goals&2)!=0;}finally{setting=false;}
+  try{primary.SelectedIndex=(a==0?LegacyRank(legacyWeights):a)-1;secondary.SelectedIndex=b;third.SelectedIndex=c;showSecond.Checked=parts[3]!="0";sortieGoal.Checked=(goals&Route.SortieGoal)!=0;eliteGoal.Checked=(goals&1)!=0;unknownGoal.Checked=(goals&2)!=0;}finally{setting=false;}
   Priorities();
  }
- readonly Route route=new Route();readonly List<NumericUpDown> weights=new List<NumericUpDown>();
+ readonly Route route=new Route();
  readonly Stack<string> history=new Stack<string>();
  readonly PriorityPanel priorityPanel=new PriorityPanel();
- int[] CurrentRanks(){return new[]{primary.SelectedIndex,secondary.SelectedIndex,third.SelectedIndex,route.Goals};}
+ int[] CurrentRanks(){return new[]{PrimaryId,secondary.SelectedIndex,third.SelectedIndex,route.Goals};}
  bool CommitRanks(int[] ranks){
   if(!navOn.Checked)return false;
   string prior=RankPrefs();
@@ -214,7 +219,7 @@ partial class Guide:Form{
  readonly Journey trip=new Journey();
  DateTime lastMap, lastLine;
  readonly ComboBox fontSize=Combo(new[]{"글자 크기  14","글자 크기  16","글자 크기  18","글자 크기  20"},126,1);
- readonly Label title=L("카오스 네비게이션",228);
+ readonly Label title=L("카오스 도전과제",228);
  // Windows reports physical pixels in per-monitor mode. Keep the main
  // window's layout in 96-DPI units; game overlays already use game pixels.
  [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -310,11 +315,11 @@ partial class Guide:Form{
   seasonPick.DropDownWidth=Math.Max(seasonPick.Width,seasonPick.Items.Cast<string>().Select(s=>TextRenderer.MeasureText(s,uiFont).Width+Px(45)).DefaultIfEmpty(0).Max());
   chaos.Width=Px(190);
   chaos.DropDownWidth=Math.Max(chaos.Width,chaos.Items.Cast<string>().Max(s=>TextRenderer.MeasureText(s,uiFont).Width)+Px(45));
-  foreach(var c in new[]{mode,kind,fontSize,primary,secondary,third,doneTime,badgePick,mealPick,diamondPick}){
+  foreach(var c in new[]{kind,fontSize,primary,secondary,third,doneTime,badgePick,mealPick,diamondPick}){
    c.Width=c.Items.Cast<string>().Max(s=>TextRenderer.MeasureText(s,uiFont).Width)+Px(45);
    c.DropDownWidth=c.Width;
   }
-  foreach(var num in weights)num.Width=TextRenderer.MeasureText("-20",uiFont).Width+Px(29);
+
   foreach(var sw in new[]{navOn,tasksOn})sw.Size=new Size(TextRenderer.MeasureText("전체 꺼짐",uiFont).Width+Px(82),Px(38));
   taskQuery.Width=Px(148);
   matchCount.Width=Px(64);
@@ -463,6 +468,7 @@ partial class Guide:Form{
   }
  }
  public Guide(){
+  Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Guide).Assembly.Location);
   PrepareStorage();
   InitBooks();LoadChoiceLog();Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;
@@ -790,20 +796,12 @@ partial class Guide:Form{
  }
  Control MapPanel(){
   map.Map=route;map.Cursor=Cursors.Cross;map.MinimumSize=new Size(0,155);
-  var changes=Bar();
-  for(int i=2;i<Route.Names.Length;i++){
-   int k=i;var num=new NumericUpDown{Width=58,Minimum=-20,Maximum=20,Value=route.Weight[i],Margin=new Padding(2,6,8,2)};
-   weights.Add(num);var label=L(Route.Names[i],i==3?72:48);label.AutoSize=true;label.Margin=new Padding(3,7,0,2);
-   var pair=new FlowLayoutPanel{AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false,Margin=new Padding(0)};
-   pair.Controls.Add(label);pair.Controls.Add(num);changes.Controls.Add(pair);if(i==5)pair.Visible=false;
-   num.ValueChanged+=delegate{if(setting)return;route.Weight[k]=(int)num.Value;mode.SelectedIndex=Route.Presets.Length;Calculate();};
-  }
-  mode.SelectedIndexChanged+=delegate{if(mode.SelectedIndex>=0&&mode.SelectedIndex<Route.Presets.Length)SetValues(Route.Presets[mode.SelectedIndex]);};
-  third.Enabled=secondary.Enabled=false;
+  third.Enabled=false;
   third.SelectedIndexChanged+=delegate{Priorities();};
   primary.SelectedIndexChanged+=delegate{Priorities();};
   secondary.SelectedIndexChanged+=delegate{Priorities();};
-  eliteGoal.Checked=unknownGoal.Checked=false;
+  sortieGoal.Checked=eliteGoal.Checked=unknownGoal.Checked=false;
+  sortieGoal.CheckedChanged+=delegate{Priorities();};
   eliteGoal.CheckedChanged+=delegate{Priorities();};
   unknownGoal.CheckedChanged+=delegate{Priorities();};
   showSecond.CheckedChanged+=delegate{Priorities();};
@@ -829,12 +827,12 @@ partial class Guide:Form{
   };
   map.MouseUp+=delegate(object s,MouseEventArgs e){var n=Near(e.Location);if(from!=null&&n!=null&&n!=from)Toggle(from,n);from=null;};
   summary.Dock=DockStyle.Fill;summary.ForeColor=Teal;
-  Calculate();
-  return Rows(5,Toolbar(Bar(B("지도 열기",()=>{var im=OpenImage();if(im==null)return;LoadMap(im);},true),
+  Priorities();
+  return Rows(4,Toolbar(Bar(B("지도 열기",()=>{var im=OpenImage();if(im==null)return;LoadMap(im);},true),
     B("지도 연결",MergeMaps),B("예제 지도",DemoMap),kind,B("한 단계 취소",()=>{if(history.Count>0){route.Read(history.Pop());map.Pick=null;Calculate();}}),
     B("초기화",()=>{Remember();route.Nodes.Clear();route.Mini=route.Auto=false;map.Pick=null;Calculate();}),B("게임에 20초 표시",ShowRoute,true)),navOn),
-    Bar(L("최우선 조건",126),eliteGoal,unknownGoal,showSecond),
-    Bar(L("1순위",68),primary,L("2순위",68),secondary,L("3순위",68),third,L("점수 설정",102),mode),changes,
+    Bar(L("최우선 조건",126),sortieGoal,eliteGoal,unknownGoal,showSecond),
+    Bar(L("1순위",68),primary,L("2순위",68),secondary,L("3순위",68),third),
     new Label{Text="클릭 추가  ·  두 점 연결/해제  ·  우클릭 삭제  ·  Shift 현재 위치  ·  Ctrl 유형 변경",AutoSize=true,Dock=DockStyle.Fill,Padding=new Padding(5,3,4,6)},map,summary);
  }
 
@@ -869,36 +867,36 @@ partial class Guide:Form{
  Node Near(Point p){var r=map.Fit;return route.Nodes.Find(n=>Math.Abs(n.At(r).X-p.X)<Px(16)&&Math.Abs(n.At(r).Y-p.Y)<Px(16));}
  void Calculate(){
   var s=route.Solve();
-  if(route.Best.Count>7&&route.Auto)s=s.Split('·')[0]+" · "+route.ScoreText()+"   "+(route.Best.Count-1)+"회 이동   |   "+String.Join("    ",route.Best.Where(n=>n.Kind>=2).GroupBy(n=>n.Kind).OrderBy(g=>g.Key).Select(g=>Route.Names[g.Key]+" "+g.Count()));
-  if(primary.SelectedIndex>0&&route.Best.Count>0)s=route.ScoreText()+"  ·  "+(route.Best.Count-1)+"회 이동";
+  if(route.Best.Count>0)s=route.ScoreText()+"  ·  "+(route.Best.Count-1)+"회 이동";
   summary.Text="  "+s;map.Invalidate();
  }
- void SetValues(int[] w){setting=true;for(int i=2;i<Route.Names.Length;i++){weights[i-2].Value=route.Weight[i]=Math.Max(-20,Math.Min(20,w[i]));}setting=false;Calculate();}
+
  static string demo="850,5000,0,1.2;3000,2700,2,3;3000,7300,3,4;5150,2700,2,5;5150,7300,3,5;7130,5000,5,6;9200,5000,1,";
  void DemoMap(){StopLive();request++;map.Replace(null);history.Clear();route.Read(demo);map.Pick=null;Calculate();status.Text="예제 지도  ·  우선순위를 바꿔 추천 경로를 비교하세요.";}
  void LoadPrefs(){
   loadingOptions=true;
-  try{navOn.Checked=tasksOn.Checked=true;ReadPrefs();}
+  try{
+   legacyWeights=String.Join(",",Route.Presets[0]);
+   LoadRanks("1,0,0,1,0");
+   navOn.Checked=tasksOn.Checked=true;ReadPrefs();
+  }
   finally{loadingOptions=false;SyncFeatures();}
  }
  void ReadPrefs(){
   doneTime.SelectedIndex=0;collectChoices.Checked=true;autoCheck.Checked=allTasks.Checked=warnDone.Checked=rewards.Checked=related.Checked=true;
   try{
    if(!File.Exists(Prefs))return;string[] a=File.ReadAllLines(Prefs);
-   int[] w=a[0].Split(',').Select(Int32.Parse).ToArray();
-   if(w.Length==8)w=w.Concat(new[]{w[5],w[6]}).ToArray();
-   if(w.SequenceEqual(new[]{0,0,8,2,3,1,0,0,1,0}))w=Route.Presets[0];
-   if(w.Length==Route.Names.Length){int pick=Array.FindIndex(Route.Presets,p=>p.SequenceEqual(w));mode.SelectedIndex=pick<0?Route.Presets.Length:pick;SetValues(w);}
+   if(a.Length>0&&!String.IsNullOrWhiteSpace(a[0]))legacyWeights=a[0];
    int size;if(a.Length>3&&Int32.TryParse(a[3],out size)&&size>=0&&size<4)fontSize.SelectedIndex=size;
    if(a.Length>4){var opts=a[4].Split(',');if(opts.Length>=3){collectChoices.Checked=opts.Length<11||opts[10]!="0";related.Checked=opts.Length<10||opts[9]!="0";rewards.Checked=opts.Length<9||opts[8]!="0";allTasks.Checked=opts.Length<7||opts[6]!="0";warnDone.Checked=opts.Length<8||opts[7]!="0";autoCheck.Checked=opts.Length<6||opts[5]!="0";hold.Checked=opts.Length<5||opts[4]!="0";counts.Checked=opts.Length<4||opts[3]!="0";topText.Checked=opts[0]!="0";askDone.Checked=opts[1]!="0";showDone.Checked=opts[2]!="0";}}
    if(a.Length>5&&chaos.Items.Contains(a[5]))chaos.SelectedItem=a[5];
-   if(a.Length>6)LoadRanks(a[6]);
+   LoadRanks(a.Length>6?a[6]:"0,0,0,1,0");
    if(a.Length>8){var flags=a[8].Split(',');if(flags.Length==2){navOn.Checked=flags[0]!="0";tasksOn.Checked=flags[1]!="0";}}
    int seconds;if(a.Length>7&&Int32.TryParse(a[7],out seconds))doneTime.SelectedIndex=Math.Max(0,Array.IndexOf(NoticeSeconds,seconds));
    if(a.Length>2){route.Read(a[2]);Calculate();}
   }catch{status.Text="저장된 옵션을 읽지 못했습니다. 값을 확인하세요.";}
  }
- void SavePrefs(){Write(Prefs,String.Join(",",PointWeights().Select(x=>x.ToString()))+"\r\n"+(showDone.Checked?"0":"1")+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+String.Join(",",new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices}.Select(o=>o.Checked?"1":"0"))+"\r\n"+chaos.Text+"\r\n"+RankPrefs()+"\r\n"+DoneSeconds+"\r\n"+(navOn.Checked?"1":"0")+","+(tasksOn.Checked?"1":"0"));}
+ void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+(showDone.Checked?"0":"1")+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+String.Join(",",new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices}.Select(o=>o.Checked?"1":"0"))+"\r\n"+chaos.Text+"\r\n"+RankPrefs()+"\r\n"+DoneSeconds+"\r\n"+(navOn.Checked?"1":"0")+","+(tasksOn.Checked?"1":"0"));}
  void ShowRoute(){
   if(!navOn.Checked)return;
   if(route.Best.Count<2||map.Frame==null)throw new Exception("실제 지도 파일을 열고 연결된 경로를 먼저 만드세요.");
@@ -1187,7 +1185,7 @@ partial class Guide:Form{
   TargetWindow.SetProcessDpiAwarenessContext(new IntPtr(-4));
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   try{using(var m=new System.Threading.Mutex(false,@"Local\CZNDistributionFull")){
-    if(!m.WaitOne(0)){MessageBox.Show("카오스 네비게이션이 이미 열려 있습니다.","카오스 네비게이션");return 0;}
+    if(!m.WaitOne(0)){MessageBox.Show("통합판이 이미 열려 있습니다.","카오스 도전과제");return 0;}
     try{Application.Run(new Guide());}finally{m.ReleaseMutex();}
   }}catch(Exception e){Error(e);return 1;}return 0;
  }

@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Threading;
 
 [assembly:System.Reflection.AssemblyTitle("도전과제 목록 업데이트")]
-[assembly:System.Reflection.AssemblyVersion("1.0.1.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
 
 sealed class Package {
  public string Code,Name;
@@ -147,6 +147,7 @@ sealed class Updater:Form{
   }
  }
  public Updater(){
+  Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Updater).Assembly.Location);
   Text="도전과제 목록 업데이트";StartPosition=FormStartPosition.CenterScreen;
   Font=new Font("맑은 고딕",11);AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
   BackColor=Color.FromArgb(237,243,247);ForeColor=Color.FromArgb(20,36,57);ClientSize=new Size(770,540);MinimumSize=new Size(550,420);

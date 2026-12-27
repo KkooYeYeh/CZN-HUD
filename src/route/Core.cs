@@ -10,7 +10,7 @@ using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
 [assembly:System.Reflection.AssemblyTitle("카오스 네비게이션 전용판")]
 [assembly:System.Reflection.AssemblyProduct("카오스 네비게이션 전용판")]
-[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
 class Node{
  public bool Shop,Ingredient,Cutlery;
  public int Points(int[] w){return w[Kind==5?8:Kind]+((Kind==2||Kind==4)&&w.Length>10?w[10]:0)+(Shop&&Kind>=2&&Kind!=6?w[6]:0);}
@@ -351,6 +351,22 @@ static class MapReader {
    }
    return k==5?8:k;
   }
+  // The mini boss platform starts at the next regular tile but its
+  // emblem sits another 64 px to the right. Check both wings above
+  // the red base before Kind can misread its left edge as a fight.
+  bool MiniBoss(int center){
+   if(center+46>960)return false;
+   for(int side=-1;side<=1;side+=2){
+    if(White(center+side*30,1072,27,36,155)<180)return false;
+    int red=0;
+    for(int i=6;i<=56;i+=2)for(int y=1156;y<=1186;y+=2){
+     int p=At(center+side*i,y),r=p>>16&255,g=p>>8&255,b=p&255;
+     if(r>90&&r>g*1.52&&r>b*1.13&&b>g)red++;
+    }
+    if(red<190)return false;
+   }
+   return true;
+  }
   bool Link(int x,int y,int v,bool mini){
    int hits=0,dx=mini?50:104,w=mini?52:120,dy=mini?8:22;
    for(int i=1;i<24;i++){
@@ -448,6 +464,11 @@ static class MapReader {
     }
     // The final junction can be shared by several rows. Inspect it before
     // the left edge of the large red platform is sampled as a combat tile.
+    if(mini&&col.Count>0&&MiniBoss(x+216)&&col.Keys.All(y=>Link(x,y,1154,true))){
+     var boss=new Node((x+216)/2560f,1154/1440f,1);r.Nodes.Add(boss);
+     foreach(var last in col.Values)last.Next.Add(boss);
+     break;
+    }
     if(!mini&&col.Count>0&&x+328<=2449&&col.Keys.All(y=>Link(x,y,728,false))){
      int center=x+470;
      if(center+14<2560&&White(center,613,104,115,189)>5400){

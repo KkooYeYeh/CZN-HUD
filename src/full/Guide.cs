@@ -58,7 +58,75 @@ partial class Guide:Form{
  readonly Board view=new Board(),map=new Board();
  readonly TextBox info=Info(),words=Info();readonly TabControl tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(21,9)};
  readonly DataGridView grid=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=true,AllowUserToDeleteRows=true,AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells,RowHeadersWidth=32,BackgroundColor=Light,BorderStyle=BorderStyle.None,GridColor=Color.Gainsboro};
- static CheckBox Option(string label){return new CheckBox{Text=label,AutoSize=true,Margin=new Padding(10,7,12,6),Checked=true};}
+ // Native glyphs can retain the primary monitor's DPI. Measure and paint
+ // from the same pixel font as the label, keeping native CheckBox input.
+ sealed class OptionBox:CheckBox{
+  const TextFormatFlags Flags=TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter;
+  int Side{get{return Math.Max(12,(int)Math.Round(Font.Size));}}
+  int Gap{get{return Math.Max(3,Side/4);}}
+  public OptionBox(){
+   BackColor=Light;UseVisualStyleBackColor=false;
+   SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|
+    ControlStyles.AllPaintingInWmPaint|ControlStyles.Opaque,true);
+   Cursor=Cursors.Hand;
+  }
+  public override Size GetPreferredSize(Size proposedSize){
+   var text=TextRenderer.MeasureText(Text,Font,Size.Empty,Flags);
+   return new Size(Side+Gap+text.Width+Padding.Horizontal+4,Math.Max(Font.Height,text.Height)+Padding.Vertical+2);
+  }
+  protected override void OnPaint(PaintEventArgs e){
+   int size=Side,x=Padding.Left+2,y=Padding.Top+(Height-Padding.Vertical-size)/2;
+   var g=e.Graphics;
+   // CheckBox may reuse a buffer with no background pass. Repaint the
+   // entire invalidated region before drawing the glyph, label and focus.
+   using(var bg=new SolidBrush(BackColor))g.FillRectangle(bg,e.ClipRectangle);
+   PaintBox(g,x,y,size,Checked,Enabled,false);
+   int left=x+size+Gap;
+   TextRenderer.DrawText(g,Text,Font,new Rectangle(left,Padding.Top,Width-left-Padding.Right,Height-Padding.Vertical),Enabled?ForeColor:SystemColors.GrayText,Flags);
+   if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+  }
+ }
+ static void PaintBox(Graphics g,int x,int y,int size,bool marked,bool enabled,bool selected){
+   var state=g.Save();
+   g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+   Color ink=!enabled?SystemColors.GrayText:marked?Teal:Color.FromArgb(100,119,136);
+   float stroke=Math.Max(1f,size/14f),inset=stroke/2f;
+   float d=size-stroke,corner=d*.38f;
+   using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+    path.AddArc(x+inset,y+inset,corner,corner,180,90);
+    path.AddArc(x+inset+d-corner,y+inset,corner,corner,270,90);
+    path.AddArc(x+inset+d-corner,y+inset+d-corner,corner,corner,0,90);
+    path.AddArc(x+inset,y+inset+d-corner,corner,corner,90,90);path.CloseFigure();
+    using(var fill=new SolidBrush(marked?ink:enabled?Color.White:Light))g.FillPath(fill,path);
+    using(var border=new Pen(selected?Color.White:ink,stroke))g.DrawPath(border,path);
+   }
+   if(marked)using(var tick=new Pen(Color.White,size*.13f)){
+    tick.StartCap=tick.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+    tick.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+    g.DrawLines(tick,new[]{new PointF(x+size*.22f,y+size*.51f),new PointF(x+size*.42f,y+size*.71f),new PointF(x+size*.79f,y+size*.29f)});
+   }
+   g.Restore(state);
+ }
+ sealed class StatusCell:DataGridViewCheckBoxCell{
+  static Rectangle Glyph(Size area,Font font){
+   int side=Math.Min(Math.Min(area.Width,area.Height)-2,Math.Max(12,(int)Math.Round(font.Size)));
+   return side<=0?Rectangle.Empty:new Rectangle((area.Width-side)/2,(area.Height-side)/2,side,side);
+  }
+  protected override Rectangle GetContentBounds(Graphics graphics,DataGridViewCellStyle style,int rowIndex){
+   if(DataGridView==null||rowIndex<0||ColumnIndex<0)return Rectangle.Empty;
+   return Glyph(GetSize(rowIndex),style.Font);
+  }
+  protected override void Paint(Graphics graphics,Rectangle clip,Rectangle bounds,int rowIndex,DataGridViewElementStates state,
+   object value,object formatted,string error,DataGridViewCellStyle style,DataGridViewAdvancedBorderStyle border,DataGridViewPaintParts parts){
+   base.Paint(graphics,clip,bounds,rowIndex,state,value,formatted,error,style,border,parts&~DataGridViewPaintParts.ContentForeground);
+   if((parts&DataGridViewPaintParts.ContentForeground)==0)return;
+   var box=Glyph(bounds.Size,style.Font);
+   if(box.IsEmpty)return;
+   box.Offset(bounds.Location);
+   PaintBox(graphics,box.X,box.Y,box.Width,formatted is bool&&(bool)formatted,DataGridView.Enabled,(state&DataGridViewElementStates.Selected)!=0);
+  }
+ }
+ static CheckBox Option(string label){return new OptionBox{Text=label,AutoSize=true,Margin=new Padding(10,7,12,6),Checked=true};}
  static readonly int[] NoticeSeconds={0,4,10,20,30};
  readonly ComboBox doneTime=Combo(new[]{"시간 제한 없음","4초","10초","20초","30초"},176,0);
  int DoneSeconds{get{return NoticeSeconds[Math.Max(0,doneTime.SelectedIndex)];}}
@@ -343,7 +411,7 @@ partial class Guide:Form{
   try{SavePrefs();}catch(Exception ex){status.Text="설정 저장 실패  ·  "+ex.Message;}
  }
  readonly TextBox taskQuery=new TextBox{AccessibleName="도전과제 검색",Name="taskQuery",Width=215,Margin=new Padding(3,6,3,1)};
- readonly CheckBox unfinishedOnly=new CheckBox{Name="unfinishedOnly",Text="미완료 과제만 보기",AutoSize=true,Margin=new Padding(9,8,4,2)};
+ readonly CheckBox unfinishedOnly=new OptionBox{Name="unfinishedOnly",Text="미완료 과제만 보기",AutoSize=true,Margin=new Padding(9,8,4,2)};
  readonly Label matchCount=L("",88);
  bool refreshFilterPending;
  void RefreshAfterEdit(){
@@ -470,7 +538,7 @@ partial class Guide:Form{
   grid.ColumnHeadersHeight=39;grid.DefaultCellStyle.WrapMode=DataGridViewTriState.True;grid.DefaultCellStyle.Padding=new Padding(3,5,3,5);grid.AlternatingRowsDefaultCellStyle.BackColor=Light;
   int[] widths={70,145,163,200,310,175,152,360};
   for(int i=0;i<widths.Length;i++){
-   DataGridViewColumn c=i==0?(DataGridViewColumn)new DataGridViewCheckBoxColumn():new DataGridViewTextBoxColumn();
+   DataGridViewColumn c=i==0?(DataGridViewColumn)new DataGridViewCheckBoxColumn{CellTemplate=new StatusCell()}:new DataGridViewTextBoxColumn();
    if(i==6){
     var combo=new DataGridViewComboBoxColumn{FlatStyle=FlatStyle.Flat};
     combo.Items.AddRange(TaskBook.Categories.Cast<object>().ToArray());c=combo;

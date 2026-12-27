@@ -54,7 +54,56 @@ partial class Guide:Form{
  readonly Board map=new Board();
  readonly TileProfile tiles=new TileProfile();
  string Prefs{get{return Path.Combine(Home,"Options.txt");}}
- static CheckBox Option(string label){return new CheckBox{Text=label,AutoSize=true,Margin=new Padding(10,7,12,6),Checked=true};}
+ // Native glyphs can retain the primary monitor's DPI. Measure and paint
+ // from the same pixel font as the label, keeping native CheckBox input.
+ sealed class OptionBox:CheckBox{
+  const TextFormatFlags Flags=TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter;
+  int Side{get{return Math.Max(12,(int)Math.Round(Font.Size));}}
+  int Gap{get{return Math.Max(3,Side/4);}}
+  public OptionBox(){
+   BackColor=Light;UseVisualStyleBackColor=false;
+   SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw|
+    ControlStyles.AllPaintingInWmPaint|ControlStyles.Opaque,true);
+   Cursor=Cursors.Hand;
+  }
+  public override Size GetPreferredSize(Size proposedSize){
+   var text=TextRenderer.MeasureText(Text,Font,Size.Empty,Flags);
+   return new Size(Side+Gap+text.Width+Padding.Horizontal+4,Math.Max(Font.Height,text.Height)+Padding.Vertical+2);
+  }
+  protected override void OnPaint(PaintEventArgs e){
+   int size=Side,x=Padding.Left+2,y=Padding.Top+(Height-Padding.Vertical-size)/2;
+   var g=e.Graphics;
+   // CheckBox may reuse a buffer with no background pass. Repaint the
+   // entire invalidated region before drawing the glyph, label and focus.
+   using(var bg=new SolidBrush(BackColor))g.FillRectangle(bg,e.ClipRectangle);
+   PaintBox(g,x,y,size,Checked,Enabled,false);
+   int left=x+size+Gap;
+   TextRenderer.DrawText(g,Text,Font,new Rectangle(left,Padding.Top,Width-left-Padding.Right,Height-Padding.Vertical),Enabled?ForeColor:SystemColors.GrayText,Flags);
+   if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+  }
+ }
+ static void PaintBox(Graphics g,int x,int y,int size,bool marked,bool enabled,bool selected){
+   var state=g.Save();
+   g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+   Color ink=!enabled?SystemColors.GrayText:marked?Teal:Color.FromArgb(100,119,136);
+   float stroke=Math.Max(1f,size/14f),inset=stroke/2f;
+   float d=size-stroke,corner=d*.38f;
+   using(var path=new System.Drawing.Drawing2D.GraphicsPath()){
+    path.AddArc(x+inset,y+inset,corner,corner,180,90);
+    path.AddArc(x+inset+d-corner,y+inset,corner,corner,270,90);
+    path.AddArc(x+inset+d-corner,y+inset+d-corner,corner,corner,0,90);
+    path.AddArc(x+inset,y+inset+d-corner,corner,corner,90,90);path.CloseFigure();
+    using(var fill=new SolidBrush(marked?ink:enabled?Color.White:Light))g.FillPath(fill,path);
+    using(var border=new Pen(selected?Color.White:ink,stroke))g.DrawPath(border,path);
+   }
+   if(marked)using(var tick=new Pen(Color.White,size*.13f)){
+    tick.StartCap=tick.EndCap=System.Drawing.Drawing2D.LineCap.Round;
+    tick.LineJoin=System.Drawing.Drawing2D.LineJoin.Round;
+    g.DrawLines(tick,new[]{new PointF(x+size*.22f,y+size*.51f),new PointF(x+size*.42f,y+size*.71f),new PointF(x+size*.79f,y+size*.29f)});
+   }
+   g.Restore(state);
+ }
+ static CheckBox Option(string label){return new OptionBox{Text=label,AutoSize=true,Margin=new Padding(10,7,12,6),Checked=true};}
  readonly Label status=L("로컬 모드  ·  파일로만 분석",500),summary=L("",780);
  readonly ComboBox kind=Combo(Route.Names,150,0),mode=Combo(new[]{"전투 우선","미확인 구역 우선","휴식 우선","최단 경로","일반 전투 우선","엘리트 전투 우선","직접 설정"},208,0);
  readonly ComboBox primary=Combo(PriorityPanel.Labels,152,0);
@@ -303,7 +352,7 @@ partial class Guide:Form{
  }
  public Guide(){
   PrepareStorage();
-  Text="카오스 네비게이션 전용판  1.0.2";
+  Text="카오스 네비게이션 전용판  1.0.3";
   Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;
   StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(935,640);ClientSize=new Size(1180,770);

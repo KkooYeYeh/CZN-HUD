@@ -102,7 +102,7 @@ partial class Guide{
   rules=season.Data;PopulateGrid();UpdateSummary();
  }
  void UpdateSummary(){
-  Text="카오스 네비게이션  통합판 1.0.4   |   "+active;
+  Text="카오스 네비게이션  통합판 1.0.5   |   "+active;
   totals.Text=Path.GetFileName(season.Dir)+"    "+ProgressText(season.Data);
   seasonTitle.Text="사용 중   "+active+"     "+ProgressText(season.Data);
   var lines=new List<string>{"시즌별 진행 현황", ""};

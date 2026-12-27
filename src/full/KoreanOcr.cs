@@ -24,7 +24,7 @@ partial class Guide {
   }
  }
 
- static readonly string OcrMarker=Path.Combine(Home,"한국어 OCR 확인.txt");
+ static readonly string OcrMarker=Path.Combine(Home,Storage.Ocr);
  Func<bool> probeOcr=Recognizer.HasKoreanOcr;
  Func<int> installOcr=InstallWindowsOcr;
  bool ocrReady=true,installingOcr,ocrMissing;

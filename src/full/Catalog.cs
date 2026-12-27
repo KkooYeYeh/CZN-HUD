@@ -9,7 +9,7 @@ using System.Collections.Generic;
 // Stable keys are part of the bundled catalog. Never regenerate keys when sorting or correcting a row.
 // The saved catalog snapshot retains tombstones: a missing previously published task was deleted locally.
 sealed class SeasonBook {
- public const string FileName="목록.xml";
+ public const string FileName=Storage.Catalog;
  public readonly string Dir;
  readonly string path;
  string original;

@@ -25,8 +25,8 @@ sealed class TileProfile{
 
 partial class Guide{
  const string LegacySharedName="시즌 공통";
- static readonly string Library=Path.Combine(Home,"도전과제");
- static readonly string Selection=Path.Combine(Library,"선택.txt");
+ static readonly string Library=Path.Combine(Home,Storage.Library);
+ static readonly string Selection=Path.Combine(Library,Storage.Selection);
  string startupNote="";
  SeasonBook season;
  TileProfile tiles;
@@ -42,18 +42,19 @@ partial class Guide{
   if(String.IsNullOrWhiteSpace(name)||name!=name.Trim()||name.Length>36||name.StartsWith(".")||name.EndsWith(".")||
      !Regex.IsMatch(name,@"^[가-힣A-Za-z0-9_. -]+$")||Regex.IsMatch(name,@"^(CON|NUL|PRN|AUX|COM[1-9]|LPT[1-9])(\.|$)",RegexOptions.IgnoreCase))
     throw new InvalidDataException("한글, 영문, 숫자, 공백, 마침표, 밑줄, 붙임표를 사용해 36자 이내로 입력하세요.");
-  var dir=Path.Combine(Library,name);
+  var dir=Path.Combine(Library,Storage.Folder(name));
   if(Directory.Exists(dir)&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("연결된 폴더는 시즌으로 사용할 수 없습니다.");
   return dir;
  }
  static string[] Seasons(){
   return Directory.GetDirectories(Library).Where(p=>!Path.GetFileName(p).StartsWith(".")&&
    (File.GetAttributes(p)&FileAttributes.ReparsePoint)==0&&File.Exists(Path.Combine(p,SeasonBook.FileName)))
-   .Select(Path.GetFileName).Where(x=>x!=LegacySharedName).OrderBy(n=>n.Length).ThenBy(n=>n).ToArray();
+   .Select(Path.GetFileName).Select(Storage.Display).Where(x=>x!=LegacySharedName).OrderBy(n=>n.Length).ThenBy(n=>n).ToArray();
  }
  static string CurrentName(){
   string n=File.Exists(Selection)?File.ReadAllText(Selection).Trim():"시즌6";
-  if(!Seasons().Contains(n))throw new InvalidDataException("선택한 시즌 폴더가 없습니다. 도전과제 폴더의 선택.txt와 시즌 이름을 확인하세요.");
+  n=Storage.Display(n);
+  if(!Seasons().Contains(n))throw new InvalidDataException("선택한 시즌 폴더가 없습니다. Seasons 폴더의 Selected.txt와 시즌 이름을 확인하세요.");
   return n;
  }
  string Prefs{get{return Path.Combine(season.Dir,"Options.txt");}}
@@ -66,7 +67,7 @@ partial class Guide{
    if(Seasons().Length>0||Directory.GetFileSystemEntries(dir).Length!=0)throw new InvalidDataException("기존 시즌의 저장 파일을 확인하세요.");
    SeasonBook.Create(dir,SeasonBook.Defaults(Resource("Default.tsv")),"S06");
   }
-  Write(Selection,"시즌6");
+  Write(Selection,Storage.Folder("시즌6"));
  }
  void InitBooks(){
   InitializeLibrary();
@@ -102,8 +103,8 @@ partial class Guide{
   rules=season.Data;PopulateGrid();UpdateSummary();
  }
  void UpdateSummary(){
-  Text="Chaos Achievements  통합판 1.0.7   |   "+active;
-  totals.Text=Path.GetFileName(season.Dir)+"    "+ProgressText(season.Data);
+  Text="Chaos Achievements  통합판 1.0.8   |   "+active;
+  totals.Text=active+"    "+ProgressText(season.Data);
   seasonTitle.Text="사용 중   "+active+"     "+ProgressText(season.Data);
   var lines=new List<string>{"시즌별 진행 현황", ""};
   foreach(var name in Seasons()){
@@ -137,7 +138,7 @@ partial class Guide{
    throw new InvalidOperationException("사용 중인 시즌입니다. 다른 시즌으로 전환한 뒤 삭제하세요.");
   if(!Seasons().Contains(name))throw new InvalidOperationException("삭제할 시즌을 다시 선택하세요.");
   var dir=SeasonDir(name);
-  if((File.GetAttributes(Library)&FileAttributes.ReparsePoint)!=0)throw new IOException("도전과제 폴더를 확인하세요.");
+  if((File.GetAttributes(Library)&FileAttributes.ReparsePoint)!=0)throw new IOException("Seasons 폴더를 확인하세요.");
   foreach(var file in Directory.GetFileSystemEntries(dir)){
    if((File.GetAttributes(file)&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0||!ManagedFiles.Contains(Path.GetFileName(file),StringComparer.OrdinalIgnoreCase))
     throw new IOException("시즌 폴더에 다른 파일이나 폴더가 있습니다. 확인하세요.\r\n"+file);
@@ -186,6 +187,7 @@ partial class Guide{
   return path;
  }
  void CreateSeason(string name){
+  name=Storage.Display(name);
   string dir=NewDir(name);
   if(!PrepareSeason())return;
   var tmp=Path.Combine(Library,".new-"+Guid.NewGuid().ToString("N"));
@@ -203,6 +205,7 @@ partial class Guide{
   OpenSeason(name);
  }
  void RenameSeason(string name){
+  name=Storage.Display(name);
   string dir=NewDir(name);
   if(!PrepareSeason())return;
   string old=season.Dir;
@@ -217,7 +220,7 @@ partial class Guide{
  void OpenSeason(string name){
   var target=new SeasonBook(SeasonDir(name));
   var profile=TileProfile.Open(target.Dir);
-  Write(Selection,name);
+  Write(Selection,Storage.Folder(name));
   changing=true;
   try{
    active=name;season=target;tiles=profile;LoadChoiceLog();ClearRewards();

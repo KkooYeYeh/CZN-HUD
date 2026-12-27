@@ -10,7 +10,7 @@ using System.Text;
 using System.Reflection;
 using System.Globalization;
 partial class Guide:Form{
- static readonly string Home=Path.Combine(Path.GetDirectoryName(typeof(Guide).Assembly.Location),"전용판 데이터");
+ static readonly string Home=Path.Combine(Path.GetDirectoryName(typeof(Guide).Assembly.Location),Storage.Home);
  static readonly Color Navy=Color.FromArgb(20,36,57),Teal=Color.FromArgb(0,111,105),Light=Color.FromArgb(237,243,247);
  internal static void Write(string file,string value){
   string tmp=file+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -357,8 +357,9 @@ partial class Guide:Form{
  }
  public Guide(){
   Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Guide).Assembly.Location);
+  Storage.Upgrade(Home);
   PrepareStorage();
-  Text="Chaos Navigation  전용판 1.0.7";
+  Text="Chaos Navigation  전용판 1.0.8";
   Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;
   StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(935,640);ClientSize=new Size(1180,770);

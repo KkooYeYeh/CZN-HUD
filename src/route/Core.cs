@@ -10,7 +10,7 @@ using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
 [assembly:System.Reflection.AssemblyTitle("Chaos Navigation")]
 [assembly:System.Reflection.AssemblyProduct("Chaos Navigation")]
-[assembly:System.Reflection.AssemblyVersion("1.0.7.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.8.0")]
 class Node{
  public bool Shop,Ingredient,Cutlery,Sortie;
  public int Points(int[] w){return w[Kind==5?8:Kind]+((Kind==2||Kind==4)&&w.Length>10?w[10]:0)+(Shop&&Kind>=2&&Kind!=6?w[6]:0);}

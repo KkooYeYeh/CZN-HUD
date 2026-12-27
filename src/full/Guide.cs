@@ -10,7 +10,7 @@ using System.Text;
 using System.Reflection;
 using System.Globalization;
 partial class Guide:Form{
- static readonly string Home=Path.Combine(Path.GetDirectoryName(typeof(Guide).Assembly.Location),"통합판 데이터");
+ static readonly string Home=Path.Combine(Path.GetDirectoryName(typeof(Guide).Assembly.Location),Storage.Home);
  static string Resource(string name){
   using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
   using(var reader=new StreamReader(stream,Encoding.UTF8))return reader.ReadToEnd();
@@ -469,6 +469,7 @@ partial class Guide:Form{
  }
  public Guide(){
   Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Guide).Assembly.Location);
+  Storage.Upgrade(Home);
   PrepareStorage();
   InitBooks();LoadChoiceLog();Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;

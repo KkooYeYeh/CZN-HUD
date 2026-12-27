@@ -15,7 +15,7 @@ using Windows.Storage.Streams;
 
 [assembly:System.Reflection.AssemblyTitle("Chaos Achievements")]
 [assembly:System.Reflection.AssemblyProduct("Chaos Achievements")]
-[assembly:System.Reflection.AssemblyVersion("1.0.7.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.8.0")]
 class Line {
  public string Text; public Rectangle Box;
  public Line(string t,Rectangle b){Text=t;Box=b;}

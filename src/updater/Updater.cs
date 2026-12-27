@@ -11,7 +11,7 @@ using System.Windows.Forms;
 using System.Threading;
 
 [assembly:System.Reflection.AssemblyTitle("도전과제 목록 업데이트")]
-[assembly:System.Reflection.AssemblyVersion("1.0.2.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
 
 sealed class Package {
  public string Code,Name;
@@ -22,7 +22,7 @@ sealed class Package {
    throw new InvalidDataException("시즌 이름이 올바르지 않습니다.");
  }
  public static void Export(SeasonBook book,string file){
-  string name=Path.GetFileName(book.Dir);CheckName(name);book.CheckDisk();
+  string name=Storage.Display(Path.GetFileName(book.Dir));CheckName(name);book.CheckDisk();
   if(book.Data.Count==0)throw new InvalidDataException("빈 목록은 배포할 수 없습니다.");
   if(!String.Equals(Path.GetExtension(file),".cnlist",StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("목록 파일 확장자는 .cnlist입니다.");
   var xml=new XElement("catalog",new XAttribute("format",1),new XAttribute("season",book.Code),new XAttribute("name",name));
@@ -53,8 +53,9 @@ sealed class UpdatePlan {
   if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("연결된 데이터 경로는 사용할 수 없습니다.");
  }
  public static List<SeasonBook> Library(string home){
-  string root=Path.Combine(home,"도전과제");
-  if(!Directory.Exists(root)||!File.Exists(Path.Combine(root,"선택.txt")))throw new IOException("같은 폴더의 통합판을 한 번 실행한 뒤 종료해 주세요.");
+  Storage.Upgrade(home);
+  string root=Path.Combine(home,Storage.Library);
+  if(!Directory.Exists(root)||!File.Exists(Path.Combine(root,Storage.Selection)))throw new IOException("같은 폴더의 통합판을 한 번 실행한 뒤 종료해 주세요.");
   Plain(home);Plain(root);
   var books=new List<SeasonBook>();
   foreach(string dir in Directory.GetDirectories(root)){
@@ -71,7 +72,7 @@ sealed class UpdatePlan {
   var plan=new UpdatePlan();
   var book=Library(home).SingleOrDefault(b=>b.Code==p.Code);
   if(book==null){
-   string root=Path.Combine(home,"도전과제"),dir=Path.Combine(root,p.Name);
+   string root=Path.Combine(home,Storage.Library),dir=Path.Combine(root,Storage.Folder(p.Name));
    if(Directory.Exists(dir)||File.Exists(dir))throw new IOException("같은 이름의 다른 시즌이 있습니다. 통합판에서 기존 시즌의 이름을 변경해 주세요.");
    plan.Summary="새 시즌 추가  ·  "+p.Name+"  ·  "+p.Items.Count+"개";
    plan.Detail="모두 미완료로 추가합니다. 적용 후 통합판의 ‘시즌 관리’에서 전환하세요.\r\n\r\n"+String.Join("\r\n",p.Items.Values.Select(a=>"추가   "+a[3]));
@@ -84,12 +85,12 @@ sealed class UpdatePlan {
    };
   }else{
    var notes=new List<string>();Action apply=book.Plan(p.Items,notes);
-   plan.Summary=Path.GetFileName(book.Dir)+"  ·  기존 완료 "+book.Data.Count(r=>r[0]=="1")+"개 유지";
+   plan.Summary=Storage.Display(Path.GetFileName(book.Dir))+"  ·  기존 완료 "+book.Data.Count(r=>r[0]=="1")+"개 유지";
    if(apply==null){plan.Detail="이미 같은 목록입니다. 적용할 변경이 없습니다.";return plan;}
    plan.Summary+="  ·  수정 "+notes.Count(n=>n.StartsWith("수정"))+"개  ·  추가 "+notes.Count(n=>n.StartsWith("추가"))+"개";
    plan.Detail=String.Join("\r\n\r\n",notes);
    plan.Commit=()=>{
-    book.CheckDisk();string folder=Path.Combine(home,"목록 백업");
+    book.CheckDisk();string folder=Path.Combine(home,Storage.Backups);
     Directory.CreateDirectory(folder);Plain(folder);
     plan.Backup=Path.Combine(folder,Path.GetFileName(book.Dir)+"_"+DateTime.Now.ToString("yyyyMMdd_HHmmss_fffffff")+".xml");
     File.Copy(Path.Combine(book.Dir,SeasonBook.FileName),plan.Backup,false);
@@ -102,7 +103,7 @@ sealed class UpdatePlan {
 
 sealed class Updater:Form{
  static readonly string root=AppDomain.CurrentDomain.BaseDirectory;
- static readonly string home=Path.Combine(root,"통합판 데이터");
+ static readonly string home=Path.Combine(root,Storage.Home);
  Label status=new Label{AutoSize=true,MaximumSize=new Size(680,0),Margin=new Padding(4,12,4,12)};
  TextBox diff=new TextBox{Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Vertical,Dock=DockStyle.Fill,BackColor=Color.White};
  Button apply;
@@ -133,14 +134,15 @@ sealed class Updater:Form{
   plan=null;status.Text="업데이트 완료";LoadSeasons();
  }
  void LoadSeasons(){
-  var names=UpdatePlan.Library(home).Select(b=>Path.GetFileName(b.Dir)).ToArray();
+  var names=UpdatePlan.Library(home).Select(b=>Storage.Display(Path.GetFileName(b.Dir))).ToArray();
   seasons.Items.Clear();seasons.Items.AddRange(names);seasons.SelectedIndex=0;
-  string current=File.ReadAllText(Path.Combine(home,"도전과제","선택.txt")).Trim();
+  string current=File.ReadAllText(Path.Combine(home,Storage.Library,Storage.Selection)).Trim();
+  current=Storage.Display(current);
   if(seasons.Items.Contains(current))seasons.SelectedItem=current;
  }
  void Export(){
-  var book=UpdatePlan.Library(home).Single(b=>Path.GetFileName(b.Dir)==seasons.Text);
-  using(var d=new SaveFileDialog{InitialDirectory=root,RestoreDirectory=true,Filter="배포용 과제 목록 (*.cnlist)|*.cnlist",DefaultExt="cnlist",FileName=seasons.Text+".cnlist"}){
+  var book=UpdatePlan.Library(home).Single(b=>Storage.Display(Path.GetFileName(b.Dir))==seasons.Text);
+  using(var d=new SaveFileDialog{InitialDirectory=root,RestoreDirectory=true,Filter="배포용 과제 목록 (*.cnlist)|*.cnlist",DefaultExt="cnlist",FileName=Storage.Folder(seasons.Text)+".cnlist"}){
    if(d.ShowDialog(this)!=DialogResult.OK)return;
    Package.Export(book,d.FileName);plan=null;apply.Enabled=false;status.Text="배포용 목록 만들기 완료";
    diff.Text="이 파일만 공유하세요. 완료 상태와 선택지 기록, 설정은 들어 있지 않습니다.\r\n"+d.FileName;
@@ -148,7 +150,7 @@ sealed class Updater:Form{
  }
  public Updater(){
   Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Updater).Assembly.Location);
-  Text="도전과제 목록 업데이트";StartPosition=FormStartPosition.CenterScreen;
+  Text="도전과제 목록 업데이트  1.0.3";StartPosition=FormStartPosition.CenterScreen;
   Font=new Font("맑은 고딕",11);AutoScaleMode=AutoScaleMode.Dpi;AutoScaleDimensions=new SizeF(96,96);
   BackColor=Color.FromArgb(237,243,247);ForeColor=Color.FromArgb(20,36,57);ClientSize=new Size(770,540);MinimumSize=new Size(550,420);
   var table=new TableLayoutPanel{RowCount=5,ColumnCount=1,Padding=new Padding(16),Dock=DockStyle.Fill};

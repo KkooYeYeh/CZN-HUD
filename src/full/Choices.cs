@@ -53,7 +53,7 @@ sealed class ChoiceScene {
  }
 }
 sealed partial class ChoiceLog {
- public const string FileName="선택지기록.xml";
+ public const string FileName=Storage.Choices;
  public static readonly string[] DiceLabels={"일반","성공","실패","판정 대기"};
  // Keep the first click on a pending roll as success; allow correction back to normal.
  public static int NextDice(int value){return value==3?1:value==1?2:value==2?0:3;}

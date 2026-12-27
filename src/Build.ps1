@@ -11,5 +11,5 @@ if($edition -eq 'full'){
  $opts+=@('/r:Microsoft.VisualBasic.dll,System.Xml.Linq.dll',"/r:$fw\System.Runtime.dll","/r:$fw\System.Runtime.WindowsRuntime.dll","/resource:$source\Default.tsv,Default.tsv","/resource:$source\Help.txt,Help.txt")
  foreach($item in 'Media','Graphics','Foundation','Globalization','Storage'){$opts+="/r:$wm\Windows.$item.winmd"}
 }
-& "$fw\csc.exe" @opts "/win32icon:$source\App.ico" "/out:$dest\$name.exe" "$source\*.cs"
+& "$fw\csc.exe" @opts "/win32icon:$source\App.ico" "/out:$dest\$name.exe" "$source\*.cs" "$PSScriptRoot\PortableStorage.cs"
 if($LASTEXITCODE){throw "빌드 실패 $edition"}

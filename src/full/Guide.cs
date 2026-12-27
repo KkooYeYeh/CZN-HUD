@@ -202,7 +202,7 @@ partial class Guide:Form{
  protected override void OnLoad(EventArgs e){
   base.OnLoad(e);
   FitMonitor((int)GetDpiForWindow(Handle),Screen.FromHandle(Handle).WorkingArea,Rectangle.Empty);
-  loaded=true;
+  FirstOcrCheck();loaded=true;
  }
  protected override void WndProc(ref Message message){
   if(message.Msg==0x02E0&&loaded&&!fitting&&message.LParam!=IntPtr.Zero){
@@ -323,7 +323,7 @@ partial class Guide:Form{
  void SyncFeatures(){
   foreach(var group in featureControls)foreach(var c in group.Value)c.Enabled=group.Key.Checked;
   resetMap.Enabled=navOn.Checked;
-  liveButton.Enabled=navOn.Checked||tasksOn.Checked;
+  SyncOcrControls();
  }
  void SetFeature(object sender,EventArgs e){
   if(changing||loadingOptions)return;
@@ -338,8 +338,8 @@ partial class Guide:Form{
    var v=hold.Checked?inbox.Current:panel.Visit;
    if(v!=null)v.Review.Invalidate();
   }
-  if(!tasksOn.Checked&&!navOn.Checked&&live)StopLive();
-  status.Text=liveButton.Enabled?sw.AccessibleName+" "+(sw.Checked?"켜짐":"꺼짐")+(live?"  ·  실시간 인식 중":"  ·  파일 모드"):"두 기능이 모두 꺼져 있습니다. 사용할 탭의 스위치를 켜세요.";
+  if(!Tracking&&!navOn.Checked&&live)StopLive();
+  status.Text=liveButton.Enabled?sw.AccessibleName+" "+(sw.Checked?"켜짐":"꺼짐")+(live?"  ·  실시간 인식 중":"  ·  파일 모드"):tasksOn.Checked?"도전과제 자동 인식에 한국어 OCR이 필요합니다.":"두 기능이 모두 꺼져 있습니다. 사용할 탭의 스위치를 켜세요.";
   try{SavePrefs();}catch(Exception ex){status.Text="설정 저장 실패  ·  "+ex.Message;}
  }
  readonly TextBox taskQuery=new TextBox{AccessibleName="도전과제 검색",Name="taskQuery",Width=215,Margin=new Padding(3,6,3,1)};
@@ -409,14 +409,17 @@ partial class Guide:Form{
   col.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,70));col.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,30));col.RowStyles.Add(new RowStyle(SizeType.Percent,100));
   col.Controls.Add(view,0,0);col.Controls.Add(Rows(1,L("  구역별 도전과제"),info,L("  인식된 문구",200),new Panel{Dock=DockStyle.Fill,Height=146,Controls={words}}),1,0);
   info.Text="실시간 켜기 → 게임에서 선택 → 결과 확인 후 저장\r\n\r\n게임 화면을 저장해 두셨다면 ‘화면 파일 열기’로 과제를 미리 볼 수 있습니다.";
-  var eventbar=Bar(B("화면 파일 열기",()=>{var im=OpenImage();if(im!=null)Analyze(im);},true),B("예제 인식",()=>Analyze(Example())),B("다시 대조",RefreshHits),B("과제 편집",()=>tabs.SelectedIndex=2),Bar(L("카오스",75),chaos));
+  BuildOcrControls();
+  openScreen=B("화면 파일 열기",()=>{var im=OpenImage();if(im!=null)Analyze(im);},true);
+  readExample=B("예제 인식",()=>Analyze(Example()));
+  var eventbar=Bar(openScreen,readExample,B("다시 대조",RefreshHits),B("과제 편집",()=>tabs.SelectedIndex=2),Bar(L("카오스",75),chaos));
   FeaturePage("네비게이션",navOn,MapPanel());
-  FeaturePage("도전과제",tasksOn,Rows(4,Toolbar(eventbar,tasksOn),Bar(topText,askDone,counts,hold,collectChoices),Bar(showDone,L("  완료 구역 표시 시간",220),doneTime,L("구역 이동 시 닫힘",188)),Bar(autoCheck,allTasks,warnDone,rewards,related),col));
+  FeaturePage("도전과제",tasksOn,Rows(4,Toolbar(eventbar,tasksOn),Bar(topText,askDone,counts,hold,collectChoices),Bar(showDone,L("  완료 구역 표시 시간",220),doneTime,L("구역 이동 시 닫힘",188)),Bar(autoCheck,allTasks,warnDone,rewards,related,ocrCheck),col));
   Page("도전과제 관리",RulePanel());
   var help=HelpPage();
   Page("시즌 관리",SeasonPage());
   Page("사용 방법",help);
-  Controls.Add(Rows(1,header,tabs,status));RememberMetrics(this);LoadPrefs();SizeText();fontSize.SelectedIndexChanged+=delegate{SizeText();};
+  Controls.Add(Rows(2,header,ocrBanner,tabs,status));RememberMetrics(this);LoadPrefs();SizeText();fontSize.SelectedIndexChanged+=delegate{SizeText();};
   navOn.CheckedChanged+=SetFeature;tasksOn.CheckedChanged+=SetFeature;
   doneTime.SelectedIndexChanged+=delegate{ChangeSettings();};
   alerts.CommitSelected=SaveAlerts;Configure(panel);panel.Answer=Answer;priorityPanel.Commit=CommitRanks;
@@ -702,7 +705,11 @@ partial class Guide:Form{
   StopLive();int id=++request;view.Replace(frame);lines.Clear();words.Clear();info.Text="한국어 문자를 읽고 있습니다.";status.Text="로컬 파일 분석 중";
   var copy=new Bitmap(frame);var activeRules=RecognitionRules();
   try{var recognized=await Task.Run(()=>{using(copy)return Recognizer.Header(copy,activeRules);});if(IsDisposed||request!=id)return;lines=recognized;RefreshHits();}
-  catch(Exception ex){if(!IsDisposed)info.Text="인식 실패  "+ex.GetBaseException().Message;}
+  catch(Exception ex){
+   if(IsDisposed||id!=request)return;
+   info.Text="인식 실패  "+ex.GetBaseException().Message;
+   if(ex is OcrReadException)OcrFailed();
+  }
  }
  static Bitmap Example(){
   var b=new Bitmap(1600,900);
@@ -831,10 +838,10 @@ partial class Guide:Form{
   StopLive();expiry=DateTime.UtcNow.AddSeconds(20);status.Text="지도 표시 대기  ·  20초 후 해제됩니다.";WindowState=FormWindowState.Minimized;
  }
  void EnableLive(){
-  if(!navOn.Checked&&!tasksOn.Checked)return;
-  string enabled=navOn.Checked?(tasksOn.Checked?"네비게이션 · 도전과제":"네비게이션"):"도전과제";
+  if(!navOn.Checked&&!Tracking)return;
+  string enabled=navOn.Checked?(Tracking?"네비게이션 · 도전과제":"네비게이션"):"도전과제";
   if(!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
-   (tasksOn.Checked&&collectChoices.Checked?"\r\n선택지 문구는 이 기기에 저장됩니다. 결과는 확인 후 저장하세요.":"")+
+   (Tracking&&collectChoices.Checked?"\r\n선택지 문구는 이 기기에 저장됩니다. 결과는 확인 후 저장하세요.":"")+
    "\r\n\r\n운영사의 오버레이 허용 여부는 확인되지 않았습니다. 실시간 인식을 켤까요?"))return;
   SuspendTasks();  trip.Clear();overlay.Hide();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
   deadline=DateTime.UtcNow.AddMinutes(45);liveButton.Text="실시간 끄기";
@@ -856,10 +863,10 @@ partial class Guide:Form{
  int titleEpoch=-1;
  DateTime titleTime,lastVisible,nextRoomScan;
  bool WatchToast {
-  get{return tasksOn.Checked&&autoCheck.Checked&&(allTasks.Checked||panel.Prompt&&(hold.Checked?inbox.Open.Any():panel.CanAsk));}
+  get{return Tracking&&autoCheck.Checked&&(allTasks.Checked||panel.Prompt&&(hold.Checked?inbox.Open.Any():panel.CanAsk));}
  }
  void PlaceAlerts(Rectangle rect){
-  if(!tasksOn.Checked||!live||rect.IsEmpty||!autoCheck.Checked||alerts.Pending.Count==0){if(alerts.Visible)alerts.Hide();return;}
+  if(!Tracking||!live||rect.IsEmpty||!autoCheck.Checked||alerts.Pending.Count==0){if(alerts.Visible)alerts.Hide();return;}
   int offset=panel.Visible?panel.Bottom-rect.Y+5:0;
   bool moved=offset!=alerts.Offset||alerts.Game!=rect;
   alerts.Offset=offset;
@@ -903,7 +910,7 @@ partial class Guide:Form{
   alerts.Add(task[3],task,"",related.Checked?Bundle.Hint(task,Bundle.Read(rules)):"");return true;
  }
  void SaveAlerts(){
-  if(!tasksOn.Checked)return;
+  if(!Tracking)return;
   if(dirty||grid.IsCurrentCellDirty||grid.IsCurrentCellInEditMode){alerts.Notice="관리 탭의 편집을 먼저 저장하세요";return;}
   var selected=alerts.Pending.Where(e=>e.Chosen&&!e.Warning).ToArray();
   if(selected.Length==0)return;
@@ -933,14 +940,14 @@ partial class Guide:Form{
  }
  void TickLive(){
   if(!live&&expiry==DateTime.MinValue)return;
-  if(!navOn.Checked&&(!live||!tasksOn.Checked)){StopLive();return;}
+  if(!navOn.Checked&&(!live||!Tracking)){StopLive();return;}
   var now=DateTime.UtcNow;var rect=TargetWindow.Active();
   if(!live){
    if(now>=expiry){StopLive();return;}
    if(rect.IsEmpty||map.Frame==null||Math.Abs((double)rect.Width/rect.Height-(double)map.Frame.Width/map.Frame.Height)>.035){overlay.Hide();return;}
    overlay.Place(rect,route);return;
   }
-  Visit watchVisit=tasksOn.Checked?(hold.Checked?inbox.Current:panel.Visit):null;
+  Visit watchVisit=Tracking?(hold.Checked?inbox.Current:panel.Visit):null;
   if(pendingSave!=null&&(rect.IsEmpty||pendingSave.Epoch!=epoch))FinishAnswer(false);
   bool watchResult=collectChoices.Checked&&panel.Prompt&&watchVisit!=null&&!watchVisit.Closed&&watchVisit.Scene!=null&&!watchVisit.CompletedOnly&&!watchVisit.Review.Ready;
   bool sampling=watchResult&&!watchVisit.Review.Manual&&!watchVisit.Review.Paused;
@@ -966,7 +973,7 @@ partial class Guide:Form{
   if(timer.Interval!=refresh)timer.Interval=refresh;
   if(rect.IsEmpty||panel.Game!=rect)panel.Hide();
   PlaceAlerts(rect);
-  if(tasksOn.Checked&&!rect.IsEmpty&&(panel.CompletedExpired||hold.Checked&&inbox.Head!=null&&!panel.Visible))ShowTasks(rect);
+  if(Tracking&&!rect.IsEmpty&&(panel.CompletedExpired||hold.Checked&&inbox.Head!=null&&!panel.Visible))ShowTasks(rect);
   if(now<next||busy)return;next=now.AddSeconds(2);
   if(!TargetWindow.Running()){
    if(pendingSave!=null)FinishAnswer(false);
@@ -976,13 +983,13 @@ partial class Guide:Form{
    return;
   }
   wasRunning=true;missingSince=now;
-  if(!rect.IsEmpty&&(navOn.Checked||tasksOn.Checked))LiveFrame(rect);
+  if(!rect.IsEmpty&&(navOn.Checked||Tracking))LiveFrame(rect);
  }
  async void LiveFrame(Rectangle rect){
   int id=epoch;busy=true;bool processed=false;
   try{
    // Keep the current frame visible until a complete replacement is ready.
-   bool navigate=navOn.Checked,track=tasksOn.Checked;
+   bool navigate=navOn.Checked,track=Tracking;
    bool grace=navigate&&overlay.Visible&&(DateTime.UtcNow-lastMap).TotalMilliseconds<300;
    if(!live||epoch!=id)return;
    DateTime captured=DateTime.UtcNow;
@@ -999,7 +1006,7 @@ partial class Guide:Form{
    bool established=reading!=null&&reading.Scene!=null&&!reading.Scan.Unsure;
    var names=choiceTitles;
    var keys=choiceKeys;int stamp=choiceStamp;var due=nextChoiceRead;
-   bool watchToast=WatchToast;string title="";
+   bool ocrError=false;bool watchToast=WatchToast;string title="";
    bool events=track&&rules.Any(Goal.Local)&&(panel.ShowText||panel.ShowDone||panel.Prompt);
    // A quick toast poll between room reads should not double the cost of header OCR.
    bool checkRoom=panel.Visit.Name!=""||!watchToast||captured>=nextRoomScan;
@@ -1013,7 +1020,7 @@ partial class Guide:Form{
    var activeRules=detect?RecognitionRules():null;
    var text=await Task.Run(()=>{using(frame){
     if(watchToast){
-     try{title=Recognizer.Toast(frame);}catch(Exception){title="";} // Optional OCR must not stop manual confirmation.
+     try{title=Recognizer.Toast(frame);}catch(OcrReadException){ocrError=true;title="";}catch(Exception){title="";} // Optional OCR must not stop manual confirmation.
     }
     // A map can end an encounter even if route calculation is disabled.
     if(navigate||events&&reading!=null&&!reading.Closed&&reading.Name!="")
@@ -1030,11 +1037,13 @@ partial class Guide:Form{
        menuRead=collect&&slots>=2;
        keys=Recognizer.ReadChoices(frame,menuRead,out names);stamp=current;due=captured.AddSeconds(5);
       }
-     }catch(Exception){keys=null;} // Optional hints must never interrupt the confirmation flow.
+     }catch(OcrReadException){ocrError=true;keys=null;}catch(Exception){keys=null;} // Optional hints must never interrupt the confirmation flow.
     }
     return !continued&&scanned==null&&detect&&!unchangedMenu&&title==""?Recognizer.Header(frame,activeRules):new List<Line>();
    }});
-   if(!live||epoch!=id||IsDisposed||rect!=TargetWindow.Active())return;
+   if(!live||epoch!=id||IsDisposed)return;
+   if(ocrError){OcrFailed();if(epoch!=id)return;}
+   if(rect!=TargetWindow.Active())return;
    if(!cards||!(watchRewards||collect)||title!=""||keys==null)ClearRewards();
    else{choiceTitles=names;choiceKeys=keys;choiceStamp=stamp;nextChoiceRead=due;}
    if(scanned!=null)nextRoomScan=DateTime.MinValue;
@@ -1094,6 +1103,8 @@ partial class Guide:Form{
    if(needVote&&!slow&&timer.Interval>90)timer.Interval=90;
    next=DateTime.UtcNow.AddMilliseconds(title!=""?100:slow?500:needVote?75:panel.Visit.Seen&&!panel.Visit.Ask&&!panel.Visit.Closed?310:watchToast?400:panel.Visit.Name==""?850:600);
 
+  }catch(OcrReadException){
+   if(!IsDisposed&&epoch==id){OcrFailed();next=DateTime.UtcNow.AddSeconds(1);}
   }catch(Exception ex){if(!IsDisposed){StopLive();status.Text="실시간 중지  ·  "+ex.GetBaseException().Message;}}
   finally{
    try{

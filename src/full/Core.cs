@@ -15,12 +15,17 @@ using Windows.Storage.Streams;
 
 [assembly:System.Reflection.AssemblyTitle("카오스 네비게이션 통합판")]
 [assembly:System.Reflection.AssemblyProduct("카오스 네비게이션 통합판")]
-[assembly:System.Reflection.AssemblyVersion("1.0.3.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.4.0")]
 class Line {
  public string Text; public Rectangle Box;
  public Line(string t,Rectangle b){Text=t;Box=b;}
 }
+class OcrReadException:Exception {
+ public OcrReadException(Exception cause):base(cause.Message,cause){}
+}
 static class Recognizer {
+ static OcrEngine KoreanEngine(){return OcrEngine.TryCreateFromLanguage(new Language("ko"));}
+ internal static bool HasKoreanOcr(){return KoreanEngine()!=null;}
  public static string Key(string text){return Regex.Replace(text.ToLowerInvariant(),"[^가-힣a-z0-9]","");}
  // The toast has a violet strip to the right of the two lines. Avoid running OCR on ordinary frames.
  public static bool HasToast(Bitmap frame){
@@ -46,7 +51,11 @@ static class Recognizer {
   }
  }
  static List<Line> ReadRaw(Bitmap source){
-  var engine=OcrEngine.TryCreateFromLanguage(new Language("ko"));
+  try{return ReadKorean(source);}
+  catch(Exception e){throw new OcrReadException(e);}
+ }
+ static List<Line> ReadKorean(Bitmap source){
+  var engine=KoreanEngine();
   if(engine==null)throw new Exception("윈도우 언어 설정에서 한국어 문자 인식 기능을 설치하세요.");
   double ratio=Math.Min(2000.0/source.Width,1400.0/source.Height);ratio=Math.Min(1.45,ratio);
   int w=Math.Max(2,(int)(source.Width*ratio)),h=Math.Max(2,(int)(source.Height*ratio));

@@ -23,8 +23,8 @@ partial class Guide:Form{
   b.FlatAppearance.BorderColor=main?Teal:Color.FromArgb(198,211,222);
   b.Click+=delegate{try{click();}catch(Exception ex){Error(ex);}};return b;
  }
- static void Error(Exception e){MessageBox.Show(e.GetBaseException().Message,"카오스 네비게이션",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
- static bool Ask(string s){return MessageBox.Show(s,"카오스 네비게이션",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;}
+ static void Error(Exception e){MessageBox.Show(e.GetBaseException().Message,"CZN Navi",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+ static bool Ask(string s){return MessageBox.Show(s,"CZN Navi",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;}
  static FlowLayoutPanel Bar(params Control[] a){
   var f=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(4,3,4,3),WrapContents=true,Margin=new Padding(0)};
   f.Controls.AddRange(a);return f;
@@ -176,7 +176,7 @@ partial class Guide:Form{
  readonly Journey trip=new Journey();
  DateTime lastMap, lastLine;
  readonly ComboBox fontSize=Combo(new[]{"글자 크기  14","글자 크기  16","글자 크기  18","글자 크기  20"},126,1);
- readonly Label title=L("카오스 네비게이션",228);
+ readonly Label title=L("CZN Navi",228);
  // Windows reports physical pixels in per-monitor mode. Keep the main
  // window's layout in 96-DPI units; game overlays already use game pixels.
  [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -370,7 +370,7 @@ partial class Guide:Form{
   Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Guide).Assembly.Location);
   Storage.Upgrade(Home);
   PrepareStorage();
-  Text="Chaos Navigation  전용판 1.0.9";
+  Text=Edition.Caption;
   Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;
   StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(935,640);ClientSize=new Size(1180,770);
@@ -520,7 +520,7 @@ partial class Guide:Form{
   if(confirmingExit||exiting)return;
   confirmingExit=true;
   try{
-   string prompt="카오스 네비게이션을 종료할까요?";
+   string prompt="CZN Navi을 종료할까요?";
    if(Ask(prompt)&&!IsDisposed)ExitProgram();
   }finally{confirmingExit=false;}
  }
@@ -531,7 +531,7 @@ partial class Guide:Form{
   BringToFront();Activate();
  }
  void RunApp(){
-  using(var tray=new NotifyIcon{Text="카오스 네비게이션",Icon=Icon}){
+  using(var tray=new NotifyIcon{Text="CZN Navi",Icon=Icon}){
    tray.MouseClick+=delegate(object sender,MouseEventArgs e){
     if(e.Button==MouseButtons.Left)RestoreMainWindow();
    };
@@ -620,7 +620,7 @@ partial class Guide:Form{
   TargetWindow.SetProcessDpiAwarenessContext(new IntPtr(-4));
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   try{using(var m=new System.Threading.Mutex(false,@"Local\CZNDistributionRoute")){
-    if(!m.WaitOne(0)){MessageBox.Show("카오스 네비게이션이 이미 열려 있습니다.","카오스 네비게이션");return 0;}
+    if(!m.WaitOne(0)){MessageBox.Show("CZN Navi이 이미 열려 있습니다.","CZN Navi");return 0;}
     try{using(var form=new Guide()){form.RunApp();}}finally{m.ReleaseMutex();}
   }}catch(Exception e){Error(e);return 1;}return 0;
  }

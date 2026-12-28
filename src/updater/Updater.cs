@@ -55,7 +55,7 @@ sealed class UpdatePlan {
  public static List<SeasonBook> Library(string home){
   Storage.Upgrade(home);
   string root=Path.Combine(home,Storage.Library);
-  if(!Directory.Exists(root)||!File.Exists(Path.Combine(root,Storage.Selection)))throw new IOException("같은 폴더의 통합판을 한 번 실행한 뒤 종료해 주세요.");
+  if(!Directory.Exists(root)||!File.Exists(Path.Combine(root,Storage.Selection)))throw new IOException("같은 폴더의 CZN HUD 또는 CZN Achv를 한 번 실행한 뒤 종료해 주세요.");
   Plain(home);Plain(root);
   var books=new List<SeasonBook>();
   foreach(string dir in Directory.GetDirectories(root)){
@@ -73,9 +73,9 @@ sealed class UpdatePlan {
   var book=Library(home).SingleOrDefault(b=>b.Code==p.Code);
   if(book==null){
    string root=Path.Combine(home,Storage.Library),dir=Path.Combine(root,Storage.Folder(p.Name));
-   if(Directory.Exists(dir)||File.Exists(dir))throw new IOException("같은 이름의 다른 시즌이 있습니다. 통합판에서 기존 시즌의 이름을 변경해 주세요.");
+   if(Directory.Exists(dir)||File.Exists(dir))throw new IOException("같은 이름의 다른 시즌이 있습니다. CZN HUD 또는 CZN Achv에서 기존 시즌의 이름을 변경해 주세요.");
    plan.Summary="새 시즌 추가  ·  "+p.Name+"  ·  "+p.Items.Count+"개";
-   plan.Detail="모두 미완료로 추가합니다. 적용 후 통합판의 ‘시즌 관리’에서 전환하세요.\r\n\r\n"+String.Join("\r\n",p.Items.Values.Select(a=>"추가   "+a[3]));
+   plan.Detail="모두 미완료로 추가합니다. 적용 후 CZN HUD 또는 CZN Achv의 ‘시즌 관리’에서 전환하세요.\r\n\r\n"+String.Join("\r\n",p.Items.Values.Select(a=>"추가   "+a[3]));
    plan.Commit=()=>{
     if(Library(home).Any(b=>b.Code==p.Code))throw new IOException("시즌이 이미 있습니다. 다시 확인하세요.");
     string temp=Path.Combine(root,".new-"+Guid.NewGuid().ToString("N"));
@@ -130,7 +130,7 @@ sealed class Updater:Form{
   if(plan==null||plan.Commit==null)return;
   if(MessageBox.Show(this,plan.Summary+"\r\n\r\n위 변경을 적용할까요?","도전과제 목록 업데이트",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return;
   apply.Enabled=false;plan.Commit();
-  diff.Text="적용했습니다. 통합판을 다시 실행하세요."+(plan.Backup==""?"\r\n새 시즌은 ‘시즌 관리’에서 전환하세요.":"\r\n기존 목록 백업\r\n"+plan.Backup);
+  diff.Text="적용했습니다. CZN HUD 또는 CZN Achv를 다시 실행하세요."+(plan.Backup==""?"\r\n새 시즌은 ‘시즌 관리’에서 전환하세요.":"\r\n기존 목록 백업\r\n"+plan.Backup);
   plan=null;status.Text="업데이트 완료";LoadSeasons();
  }
  void LoadSeasons(){
@@ -169,14 +169,14 @@ sealed class Updater:Form{
    LoadSeasons();
    var files=Directory.GetFiles(root,"*.cnlist");
    if(files.Length==1)Preview(files[0]);
-   else{status.Text="통합판 데이터 확인 완료";diff.Text="‘목록 파일 열기’에서 적용할 .cnlist 파일을 고르세요.";}
+   else{status.Text="도전과제 데이터 확인 완료";diff.Text="‘목록 파일 열기’에서 적용할 .cnlist 파일을 고르세요.";}
   });
  }
  [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr ctx);
  [STAThread]static void Main(){
   SetProcessDpiAwarenessContext(new IntPtr(-4));Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   using(var guard=new Mutex(false,@"Local\CZNDistributionFull")){
-   try{if(!guard.WaitOne(0)){MessageBox.Show("통합판과 다른 도전과제 목록 업데이트 창을 종료하고 다시 실행하세요.");return;}}catch(AbandonedMutexException){}
+   try{if(!guard.WaitOne(0)){MessageBox.Show("CZN HUD, CZN Achv 또는 다른 목록 업데이트 창을 종료하고 다시 실행하세요.");return;}}catch(AbandonedMutexException){}
    try{Application.Run(new Updater());}finally{guard.ReleaseMutex();}
   }
  }

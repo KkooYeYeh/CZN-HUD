@@ -102,7 +102,7 @@ partial class TaskPanel:Form {
  public virtual void Act(string id){
   if(id.StartsWith("menu:")){MenuAction(id.Substring(5));return;}
   if(id=="next")page++;
-  else if(id=="ask"){Visit.Ask=true;page=0;}
+  else if(id=="ask"){Visit.OpenedManually=Visit.Ask=true;page=0;}
   else if(id=="skip"||id=="save"){
    if(id=="save"&&Selected.Count==0&&!HasPick)return;
    if(Answer!=null)Answer(id=="skip"?null:Selected.ToArray());
@@ -285,6 +285,7 @@ partial class TaskPanel:Form {
  protected override void OnPaint(PaintEventArgs e){Draw(e.Graphics,ClientRectangle,true);}
 }
 // No focus transfer, keyboard hook or game input. Only this panel's buttons accept clicks.
+#if !ACHV
 sealed class PriorityPanel:Form {
  public static readonly string[] Labels={"없음","전투","미확인","엘리트 전투","기타","휴식","시즌 전용","상점","일반 전투"};
  public Func<int[],bool> Commit;
@@ -572,12 +573,19 @@ class Glass:Form{
   if(!Visible)Show();
  }
 }
+#endif
 class Board:Control{
  public float PreviewScale=1;
+#if !ACHV
  public Bitmap Frame;public TaskPanel Preview;public Route Map;public Node Pick;
+#else
+ public Bitmap Frame;public TaskPanel Preview;
+#endif
  public Rectangle Fit {
   get{
+#if !ACHV
    if(Frame==null&&Map!=null&&Map.Nodes.Count>15)return new Rectangle(0,0,Math.Max(1,Width),Math.Max(1,Height));
+#endif
    float aspect=Frame==null?16f/9:(float)Frame.Width/Frame.Height;
    int w=Math.Max(1,Math.Min(Width,(int)(Height*aspect))),h=Math.Max(1,(int)(w/aspect));return new Rectangle((Width-w)/2,(Height-h)/2,w,h);
   }
@@ -587,6 +595,7 @@ class Board:Control{
  protected override void Dispose(bool b){if(b&&Frame!=null)Frame.Dispose();base.Dispose(b);}
  protected override void OnPaint(PaintEventArgs e){
   var r=Fit;if(Frame!=null)e.Graphics.DrawImage(Frame,r);
+#if !ACHV
   if(Map!=null){
    var state=e.Graphics.Save();
    try{
@@ -595,11 +604,16 @@ class Board:Control{
     Map.Draw(e.Graphics,new Rectangle(0,0,Math.Max(1,(int)Math.Round(r.Width/PreviewScale)),Math.Max(1,(int)Math.Round(r.Height/PreviewScale))),Pick,false);
    }finally{e.Graphics.Restore(state);}
   }
-  else if(Frame!=null&&Preview!=null&&r.Width>=300){
+#endif
+  if(Frame!=null&&Preview!=null&&r.Width>=300){
    var s=Preview.LayoutFor(r.Size);if(!s.IsEmpty)Preview.Draw(e.Graphics,new Rectangle(r.Left+(r.Width-s.Width)/2,r.Top+TaskPanel.TopInset,s.Width,s.Height),false);
   }
+#if !ACHV
   if(Frame==null&&(Map==null||Map.Nodes.Count==0))
    TextRenderer.DrawText(e.Graphics,Map==null?"구역 화면을 열거나 예제를 눌러 보세요.":"지도 파일을 열거나 예제 지도를 확인하세요.",Font,ClientRectangle,Color.LightSteelBlue,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+#else
+  if(Frame==null)TextRenderer.DrawText(e.Graphics,"구역 화면을 열거나 예제를 눌러 보세요.",Font,ClientRectangle,Color.LightSteelBlue,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+#endif
  }
 }
 

@@ -103,7 +103,7 @@ partial class Guide{
   rules=season.Data;PopulateGrid();UpdateSummary();
  }
  void UpdateSummary(){
-  Text="Chaos Achievements  통합판 1.0.9   |   "+active;
+  Text=Edition.Caption+"   |   "+active;
   totals.Text=active+"    "+ProgressText(season.Data);
   seasonTitle.Text="사용 중   "+active+"     "+ProgressText(season.Data);
   var lines=new List<string>{"시즌별 진행 현황", ""};
@@ -113,7 +113,11 @@ partial class Guide{
   }
   lines.Add("\r\n시즌을 삭제하려면 목록에서 사용 중이 아닌 시즌을 선택하고 ‘선택 시즌 삭제’를 누르세요.");
   lines.Add("삭제한 시즌은 윈도우 휴지통에서 복원한 후 프로그램을 다시 열면 목록에 표시됩니다.");
+#if !ACHV
   lines.Add("시즌 전환 시 실시간 지도가 초기화됩니다. 이전 시즌의 목록과 설정은 보존됩니다.");
+#else
+  lines.Add("시즌을 전환해도 이전 시즌의 목록과 설정은 보존됩니다.");
+#endif
   lines.Add("새 시즌을 만든 뒤 ‘도전과제 관리’에서 과제를 추가하세요.");
   seasonInfo.Text=String.Join("\r\n",lines);
  }
@@ -125,10 +129,16 @@ partial class Guide{
   seasonPick.SelectedIndexChanged+=delegate{
    remove.Enabled=seasonPick.SelectedIndex>=0&&!String.Equals(active,seasonPick.Text,StringComparison.OrdinalIgnoreCase);
   };
+#if !ACHV
   var page=Rows(4,Bar(seasonTitle),
+#else
+  var page=Rows(3,Bar(seasonTitle),
+#endif
    Bar(seasonPick,B("시즌 전환",()=>SwitchSeason(seasonPick.Text),true),remove),
    Bar(L("새 이름",92),seasonName,B("새 시즌 만들기",()=>CreateSeason(seasonName.Text.Trim())),B("현재 시즌 이름 변경",()=>RenameSeason(seasonName.Text.Trim()))),
+#if !ACHV
    Bar(L("노란 느낌표",120),badgePick,L("식기",59),mealPick,L("주황 마름모",125),diamondPick,B("타일 저장",SaveTiles)),
+#endif
    seasonInfo);
   ShowSeason();return page;
  }
@@ -167,6 +177,7 @@ partial class Guide{
   diamondPick.SelectedIndex=Array.IndexOf(TileProfile.Kinds,tiles.Diamond);
   UpdateSummary();
  }
+#if !ACHV
  void SaveTiles(){
   var t=new TileProfile(TileProfile.Kinds[badgePick.SelectedIndex],TileProfile.Kinds[mealPick.SelectedIndex],TileProfile.Kinds[diamondPick.SelectedIndex]);
   if(t.Save()!=tiles.Save()){
@@ -175,6 +186,7 @@ partial class Guide{
   }
   status.Text=active+" 타일 설정 저장 완료  ·  다음 지도 인식부터 적용합니다.";
  }
+#endif
  bool PrepareSeason(){
   grid.EndEdit();
   if(dirty||grid.IsCurrentCellDirty)throw new InvalidOperationException("편집한 과제를 먼저 저장하세요.");
@@ -224,8 +236,16 @@ partial class Guide{
   changing=true;
   try{
    active=name;season=target;tiles=profile;LoadChoiceLog();ClearRewards();
+#if !ACHV
    ResetTrip();request++;alerts.ResetPending();lastTitle=shownTitle="";inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);map.Replace(null);
+#else
+   ResetTrip();request++;alerts.ResetPending();lastTitle=shownTitle="";inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);
+#endif
+#if !ACHV
    lines.Clear();history.Clear();map.Pick=from=null;words.Clear();info.Clear();route.Read("");
+#else
+  lines.Clear();words.Clear();info.Clear();
+#endif
    string msg=SyncState();ReloadLists();chaos.SelectedIndex=0;
    LoadPrefs();
    Configure(panel);ShowSeason();status.Text=choiceLog.Error!=""?choiceLog.Error:msg;

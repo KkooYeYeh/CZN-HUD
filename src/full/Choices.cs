@@ -306,7 +306,7 @@ partial class Guide {
     if(hold.Checked){
      visit=inbox.Advance();BindHead();
     }else{
-     visit.Touched.Clear();visit.Suggested.Clear();visit.Ask=false;visit.ClearMenu();panel.ResetView();
+     visit.Touched.Clear();visit.Suggested.Clear();visit.OpenedManually=visit.Ask=false;visit.ClearMenu();panel.ResetView();
     }
    }
    visit.Scene=scene;visit.Picking=-1;visit.Review=new ChoiceReview();

@@ -27,8 +27,8 @@ partial class Guide:Form{
   b.FlatAppearance.BorderColor=main?Teal:Color.FromArgb(198,211,222);
   b.Click+=delegate{try{click();}catch(Exception ex){Error(ex);}};return b;
  }
- static void Error(Exception e){MessageBox.Show(e.GetBaseException().Message,"카오스 도전과제",MessageBoxButtons.OK,MessageBoxIcon.Warning);}
- static bool Ask(string s){return MessageBox.Show(s,"카오스 도전과제",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;}
+ static void Error(Exception e){MessageBox.Show(e.GetBaseException().Message,Edition.Name,MessageBoxButtons.OK,MessageBoxIcon.Warning);}
+ static bool Ask(string s){return MessageBox.Show(s,Edition.Name,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;}
  static FlowLayoutPanel Bar(params Control[] a){
   var f=new FlowLayoutPanel{Dock=DockStyle.Fill,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(4,3,4,3),WrapContents=true,Margin=new Padding(0)};
   f.Controls.AddRange(a);return f;
@@ -55,7 +55,11 @@ partial class Guide:Form{
    }
   }
  }
+#if !ACHV
  readonly Board view=new Board(),map=new Board();
+#else
+ readonly Board view=new Board();
+#endif
  readonly TextBox info=Info(),words=Info();readonly TabControl tabs=new TabControl{Dock=DockStyle.Fill,Padding=new Point(21,9)};
  readonly DataGridView grid=new DataGridView{Dock=DockStyle.Fill,AllowUserToAddRows=true,AllowUserToDeleteRows=true,AutoSizeRowsMode=DataGridViewAutoSizeRowsMode.AllCells,RowHeadersWidth=32,BackgroundColor=Light,BorderStyle=BorderStyle.None,GridColor=Color.Gainsboro};
  // Native glyphs can retain the primary monitor's DPI. Measure and paint
@@ -158,6 +162,7 @@ partial class Guide:Form{
  readonly CheckBox topText=Option("상단 과제 안내"),askDone=Option("선택 후 완료 확인"),showDone=Option("완료 과제·구역 표시");
  readonly TaskPanel panel=new TaskPanel(),preview=new TaskPanel();
  readonly Label status=L("로컬 모드  ·  파일로만 분석",500),summary=L("",780);
+#if !ACHV
  readonly ComboBox kind=Combo(Route.Names,150,0);
  readonly ComboBox primary=Combo(PriorityPanel.Labels.Skip(1).ToArray(),152,0);
  readonly ComboBox secondary=Combo(PriorityPanel.Labels,152,0);
@@ -196,9 +201,15 @@ partial class Guide:Form{
   try{primary.SelectedIndex=(a==0?LegacyRank(legacyWeights):a)-1;secondary.SelectedIndex=b;third.SelectedIndex=c;showSecond.Checked=parts[3]!="0";sortieGoal.Checked=(goals&Route.SortieGoal)!=0;eliteGoal.Checked=(goals&1)!=0;unknownGoal.Checked=(goals&2)!=0;}finally{setting=false;}
   Priorities();
  }
+#else
+ string legacyWeights=String.Join(",",Route.Presets[0]);
+#endif
+#if !ACHV
  readonly Route route=new Route();
  readonly Stack<string> history=new Stack<string>();
  readonly PriorityPanel priorityPanel=new PriorityPanel();
+#endif
+#if !ACHV
  int[] CurrentRanks(){return new[]{PrimaryId,secondary.SelectedIndex,third.SelectedIndex,route.Goals};}
  bool CommitRanks(int[] ranks){
   if(!navOn.Checked)return false;
@@ -211,7 +222,12 @@ partial class Guide:Form{
   status.Text="순위 저장 완료  ·  경로 다시 계산 중";
   return true;
  }
+#endif
+#if !ACHV
  readonly Glass overlay=new Glass();readonly Timer timer=new Timer{Interval=250};
+#else
+ readonly Timer timer=new Timer{Interval=250};
+#endif
  readonly Button liveButton;
  readonly CheckBox skipLiveWarning=new OptionBox{
   Name="skipLiveWarning",Text="LIVE 버튼 경고 해제",AutoSize=true,
@@ -225,12 +241,22 @@ partial class Guide:Form{
  bool exiting,confirmingExit,startOcrChecked;
  readonly CornerSwitches corner=new CornerSwitches();
  List<Line> lines=new List<Line>(); List<string[]> rules;
+#if !ACHV
  bool busy,live,wasRunning,dirty,setting;int request,epoch;DateTime next,expiry,missingSince,deadline;
+#else
+ bool busy,live,wasRunning,dirty;int request,epoch;DateTime next,expiry,missingSince,deadline;
+#endif
+#if !ACHV
  Node from;
+#endif
+#if !ACHV
  readonly Journey trip=new Journey();
+#endif
+#if !ACHV
  DateTime lastMap, lastLine;
+#endif
  readonly ComboBox fontSize=Combo(new[]{"글자 크기  14","글자 크기  16","글자 크기  18","글자 크기  20"},126,1);
- readonly Label title=L("카오스 도전과제",228);
+ readonly Label title=L(Edition.Name,228);
  // Windows reports physical pixels in per-monitor mode. Keep the main
  // window's layout in 96-DPI units; game overlays already use game pixels.
  [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -313,7 +339,9 @@ partial class Guide:Form{
   SuspendLayout();
   Font=uiFont;title.Font=heading;summary.Font=bold;
   foreach(var label in helpTitles)label.Font=bold;
+#if !ACHV
   map.PreviewScale=uiScale;
+#endif
   title.Width=Math.Max(Px(210),TextRenderer.MeasureText(title.Text,heading).Width+Px(10));
   title.Height=Px(Math.Max(40,size+22));
   status.Height=summary.Height=Px(Math.Max(35,size+17));
@@ -326,7 +354,11 @@ partial class Guide:Form{
   seasonPick.DropDownWidth=Math.Max(seasonPick.Width,seasonPick.Items.Cast<string>().Select(s=>TextRenderer.MeasureText(s,uiFont).Width+Px(45)).DefaultIfEmpty(0).Max());
   chaos.Width=Px(190);
   chaos.DropDownWidth=Math.Max(chaos.Width,chaos.Items.Cast<string>().Max(s=>TextRenderer.MeasureText(s,uiFont).Width)+Px(45));
+#if !ACHV
   foreach(var c in new[]{kind,fontSize,primary,secondary,third,doneTime,badgePick,mealPick,diamondPick}){
+#else
+  foreach(var c in new[]{fontSize,doneTime}){
+#endif
    c.Width=c.Items.Cast<string>().Max(s=>TextRenderer.MeasureText(s,uiFont).Width)+Px(45);
    c.DropDownWidth=c.Width;
   }
@@ -384,7 +416,9 @@ partial class Guide:Form{
  }
  readonly MasterSwitch navOn=new MasterSwitch("네비게이션"),tasksOn=new MasterSwitch("도전과제");
  readonly Dictionary<MasterSwitch,Control[]> featureControls=new Dictionary<MasterSwitch,Control[]>();
+#if !ACHV
  Button resetMap;
+#endif
  void FeaturePage(string label,MasterSwitch toggle,Control body){
   var scroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,Margin=Padding.Empty};
   scroll.Controls.Add(body);
@@ -406,24 +440,30 @@ partial class Guide:Form{
  }
  void SyncFeatures(){
   foreach(var group in featureControls)foreach(var c in group.Value)c.Enabled=group.Key.Checked;
+#if !ACHV
   resetMap.Enabled=navOn.Checked;
+#endif
   SyncOcrControls();
  }
  void SetFeature(object sender,EventArgs e){
   if(changing||loadingOptions)return;
   SyncFeatures();epoch++;next=DateTime.MinValue;
   var sw=(MasterSwitch)sender;
+#if !ACHV
   if(sw==navOn){
    overlay.Hide();priorityPanel.Dismiss();expiry=lastMap=lastLine=DateTime.MinValue;
    trip.Clear();from=null;
   }else{
+#else
+  {
+#endif
    if(pendingSave!=null)FinishAnswer(false);
    request++;ClearRewards();panel.Hide();alerts.Hide();lastTitle=shownTitle="";nextRoomScan=DateTime.MinValue;
    var v=hold.Checked?inbox.Current:panel.Visit;
    if(v!=null)v.Review.Invalidate();
   }
   if(!Tracking&&!navOn.Checked&&live)StopLive();
-  status.Text=liveButton.Enabled?sw.AccessibleName+" "+(sw.Checked?"켜짐":"꺼짐")+(live?"  ·  실시간 인식 중":"  ·  파일 모드"):tasksOn.Checked?"도전과제 자동 인식에 한국어 OCR이 필요합니다.":"두 기능이 모두 꺼져 있습니다. 사용할 탭의 스위치를 켜세요.";
+  status.Text=liveButton.Enabled?sw.AccessibleName+" "+(sw.Checked?"켜짐":"꺼짐")+(live?"  ·  실시간 인식 중":"  ·  파일 모드"):tasksOn.Checked?"도전과제 자동 인식에 한국어 OCR이 필요합니다.":"사용할 기능의 스위치를 켜세요.";
   try{SavePrefs();}catch(Exception ex){status.Text="설정 저장 실패  ·  "+ex.Message;}
  }
  readonly TextBox taskQuery=new TextBox{AccessibleName="도전과제 검색",Name="taskQuery",Width=215,Margin=new Padding(3,6,3,1)};
@@ -463,7 +503,11 @@ partial class Guide:Form{
  bool loadingOptions;
 
  void ResetTrip(){
+#if !ACHV
   epoch++;trip.Clear();priorityPanel.Dismiss();overlay.Hide();expiry=DateTime.MinValue;next=DateTime.MinValue;
+#else
+  epoch++;next=DateTime.MinValue;
+#endif
   status.Text=live?"이전 지도 삭제  ·  M으로 새 지도를 열어 주세요.":"실시간 지도 기록을 비웠습니다.";
  }
  static void PrepareStorage(){
@@ -492,11 +536,18 @@ partial class Guide:Form{
    AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
   liveColumn.Controls.AddRange(new Control[]{liveButton,skipLiveWarning});
   corner.Toggle=ToggleCorner;
+#if !ACHV
   resetMap=B("지도 다시 읽기",ResetTrip);
   var launchColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
    AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
   launchColumn.Controls.AddRange(new Control[]{resetMap,startInTray});
   var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>tabs.SelectedIndex=4)),fontSize);
+#else
+  var launchColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+   AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
+  launchColumn.Controls.AddRange(new Control[]{B("도움말",()=>tabs.SelectedIndex=tabs.TabCount-1),startInTray});
+  var header=Toolbar(Bar(title,liveColumn,launchColumn),fontSize);
+#endif
   header.BackColor=Navy;header.Padding=new Padding(10,9,10,9);
   status.Dock=DockStyle.Fill;status.Margin=new Padding(13,2,6,4);status.ForeColor=Teal;
   var col=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=1,ColumnCount=2,MinimumSize=new Size(0,155)};
@@ -506,8 +557,10 @@ partial class Guide:Form{
   BuildOcrControls();
   openScreen=B("화면 파일 열기",()=>{var im=OpenImage();if(im!=null)Analyze(im);},true);
   readExample=B("예제 인식",()=>Analyze(Example()));
-  var eventbar=Bar(openScreen,readExample,B("다시 대조",RefreshHits),B("과제 편집",()=>tabs.SelectedIndex=2),Bar(L("카오스",75),chaos));
+  var eventbar=Bar(openScreen,readExample,B("다시 대조",RefreshHits),B("과제 편집",()=>tabs.SelectedIndex=tabs.TabCount-3),Bar(L("카오스",75),chaos));
+#if !ACHV
   FeaturePage("네비게이션",navOn,MapPanel());
+#endif
   FeaturePage("도전과제",tasksOn,Rows(4,Toolbar(eventbar,tasksOn),Bar(topText,askDone,counts,hold,collectChoices),Bar(showDone,L("  완료 구역 표시 시간",220),doneTime,L("구역 이동 시 닫힘",188)),Bar(autoCheck,allTasks,warnDone,rewards,related,ocrCheck),col));
   Page("도전과제 관리",RulePanel());
   var help=HelpPage();
@@ -516,7 +569,10 @@ partial class Guide:Form{
   Controls.Add(Rows(2,header,ocrBanner,tabs,status));RememberMetrics(this);LoadPrefs();SizeText();fontSize.SelectedIndexChanged+=delegate{SizeText();};
   navOn.CheckedChanged+=SetFeature;tasksOn.CheckedChanged+=SetFeature;
   doneTime.SelectedIndexChanged+=delegate{ChangeSettings();};
-  alerts.CommitSelected=SaveAlerts;Configure(panel);panel.Answer=Answer;priorityPanel.Commit=CommitRanks;
+  alerts.CommitSelected=SaveAlerts;Configure(panel);panel.Answer=Answer;
+#if !ACHV
+  priorityPanel.Commit=CommitRanks;
+#endif
   chaos.SelectedIndexChanged+=delegate{if(!reloading)ChangeSettings();};
   foreach(var opt in new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices})opt.CheckedChanged+=delegate{ChangeSettings();};
   status.Text=startupNote!=""?startupNote:SyncState();
@@ -536,7 +592,11 @@ partial class Guide:Form{
     if(startInTray.Checked){e.Cancel=true;Hide();return;}
     if(dirty&&!Ask("저장하지 않은 과제 변경을 버리고 닫을까요?")){e.Cancel=true;return;}
    }
+#if !ACHV
    timer.Stop();epoch++;corner.Dispose();overlay.Close();priorityPanel.Dispose();panel.Dispose();alerts.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
+#else
+   timer.Stop();epoch++;corner.Dispose();panel.Dispose();alerts.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
+#endif
   };
   timer.Tick+=delegate{try{TickLive();}catch(Exception ex){StopLive();status.Text=ex.Message;}};timer.Start();
  }
@@ -695,7 +755,9 @@ partial class Guide:Form{
   pendingSave=null;
   ClearRewards();
   alerts.Hide();lastTitle="";nextRoomScan=DateTime.MinValue;
+#if !ACHV
   priorityPanel.Dismiss();
+#endif
   var roomVisit=hold.Checked?inbox.Current:panel.Visit;
   if(roomVisit!=null)roomVisit.Review.Invalidate();
   if(hold.Checked)panel.Hide();
@@ -828,6 +890,7 @@ partial class Guide:Form{
    int y=340;foreach(var s in new[]{"밀렵꾼을 묻어 준다","소지품을 챙긴다","새싹을 챙긴다"}){g.FillRectangle(bg,712,y,806,112);g.DrawString(s,t,Brushes.White,752,y+29);y+=160;}
   }return b;
  }
+#if !ACHV
  Control MapPanel(){
   map.Map=route;map.Cursor=Cursors.Cross;map.MinimumSize=new Size(0,155);
   third.Enabled=false;
@@ -907,12 +970,19 @@ partial class Guide:Form{
 
  static string demo="850,5000,0,1.2;3000,2700,2,3;3000,7300,3,4;5150,2700,2,5;5150,7300,3,5;7130,5000,5,6;9200,5000,1,";
  void DemoMap(){StopLive();request++;map.Replace(null);history.Clear();route.Read(demo);map.Pick=null;Calculate();status.Text="예제 지도  ·  우선순위를 바꿔 추천 경로를 비교하세요.";}
+#endif
  void LoadPrefs(){
   loadingOptions=true;
   try{
    legacyWeights=String.Join(",",Route.Presets[0]);
+#if !ACHV
    LoadRanks("1,0,0,1,0");
+#endif
+#if !ACHV
    skipLiveWarning.Checked=false;navOn.Checked=tasksOn.Checked=true;ReadPrefs();
+#else
+   skipLiveWarning.Checked=false;navOn.Checked=false;tasksOn.Checked=true;ReadPrefs();
+#endif
   }
   finally{loadingOptions=false;SyncFeatures();}
  }
@@ -924,20 +994,48 @@ partial class Guide:Form{
    int size;if(a.Length>3&&Int32.TryParse(a[3],out size)&&size>=0&&size<4)fontSize.SelectedIndex=size;
    if(a.Length>4){var opts=a[4].Split(',');if(opts.Length>=3){collectChoices.Checked=opts.Length<11||opts[10]!="0";related.Checked=opts.Length<10||opts[9]!="0";rewards.Checked=opts.Length<9||opts[8]!="0";allTasks.Checked=opts.Length<7||opts[6]!="0";warnDone.Checked=opts.Length<8||opts[7]!="0";autoCheck.Checked=opts.Length<6||opts[5]!="0";hold.Checked=opts.Length<5||opts[4]!="0";counts.Checked=opts.Length<4||opts[3]!="0";topText.Checked=opts[0]!="0";askDone.Checked=opts[1]!="0";showDone.Checked=opts[2]!="0";}}
    if(a.Length>5&&chaos.Items.Contains(a[5]))chaos.SelectedItem=a[5];
+#if !ACHV
    LoadRanks(a.Length>6?a[6]:"0,0,0,1,0");
+#endif
+#if !ACHV
    if(a.Length>8){var flags=a[8].Split(',');if(flags.Length==2){navOn.Checked=flags[0]!="0";tasksOn.Checked=flags[1]!="0";}}
+#else
+   if(a.Length>8){var flags=a[8].Split(',');if(flags.Length==2)tasksOn.Checked=flags[1]!="0";}
+#endif
    int seconds;if(a.Length>7&&Int32.TryParse(a[7],out seconds))doneTime.SelectedIndex=Math.Max(0,Array.IndexOf(NoticeSeconds,seconds));
    skipLiveWarning.Checked=a.Length>9&&a[9]=="1";
+#if !ACHV
    if(a.Length>2){route.Read(a[2]);Calculate();}
+#endif
   }catch{status.Text="저장된 옵션을 읽지 못했습니다. 값을 확인하세요.";}
  }
+#if !ACHV
  void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+(showDone.Checked?"0":"1")+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+String.Join(",",new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices}.Select(o=>o.Checked?"1":"0"))+"\r\n"+chaos.Text+"\r\n"+RankPrefs()+"\r\n"+DoneSeconds+"\r\n"+(navOn.Checked?"1":"0")+","+(tasksOn.Checked?"1":"0")+"\r\n"+(skipLiveWarning.Checked?"1":"0"));}
+#else
+ // Share achievement and display preferences with HUD without changing its route state.
+ void SavePrefs(){
+  var lines=File.Exists(Prefs)?File.ReadAllLines(Prefs).ToList():new List<string>();
+  while(lines.Count<10)lines.Add("");
+  if(lines[0]=="")lines[0]=legacyWeights;
+  lines[1]=showDone.Checked?"0":"1";
+  lines[3]=fontSize.SelectedIndex.ToString();
+  lines[4]=String.Join(",",new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices}.Select(o=>o.Checked?"1":"0"));
+  lines[5]=chaos.Text;
+  if(lines[6]=="")lines[6]="1,0,0,1,0";
+  lines[7]=DoneSeconds.ToString();
+  lines[8]=(lines[8].StartsWith("0,")?"0":"1")+","+(tasksOn.Checked?"1":"0");
+  lines[9]=skipLiveWarning.Checked?"1":"0";
+  Write(Prefs,String.Join("\r\n",lines));
+ }
+#endif
+#if !ACHV
  void ShowRoute(){
   if(!navOn.Checked)return;
   if(route.Best.Count<2||map.Frame==null)throw new Exception("실제 지도 파일을 열고 연결된 경로를 먼저 만드세요.");
   if(!Ask("게임이 앞에 있을 때 20초 동안 파일에서 계산한 경로를 투명 창으로 표시합니다. 현재 지도와 파일의 화면 비율 및 위치가 같아야 합니다. 운영사 허용 여부를 확인하셨나요?"))return;
   StopLive();expiry=DateTime.UtcNow.AddSeconds(20);status.Text="지도 표시 대기  ·  20초 후 해제됩니다.";WindowState=FormWindowState.Minimized;
  }
+#endif
  void ToggleLive(bool fromOverlay){
   if(live)StopLive();else EnableLive(fromOverlay);
  }
@@ -953,7 +1051,7 @@ partial class Guide:Form{
   if(confirmingExit||exiting)return;
   confirmingExit=true;
   try{
-   string prompt=dirty?"저장하지 않은 과제 변경을 버리고 카오스 도전과제을 종료할까요?":"카오스 도전과제을 종료할까요?";
+   string prompt=dirty?"저장하지 않은 과제 변경을 버리고 "+Edition.Name+"을 종료할까요?":""+Edition.Name+"을 종료할까요?";
    if(Ask(prompt)&&!IsDisposed)ExitProgram();
   }finally{confirmingExit=false;}
  }
@@ -964,7 +1062,7 @@ partial class Guide:Form{
   BringToFront();Activate();
  }
  void RunApp(){
-  using(var tray=new NotifyIcon{Text="카오스 도전과제",Icon=Icon}){
+  using(var tray=new NotifyIcon{Text=Edition.Name,Icon=Icon}){
    tray.MouseClick+=delegate(object sender,MouseEventArgs e){
     if(e.Button==MouseButtons.Left)RestoreMainWindow();
    };
@@ -982,25 +1080,43 @@ partial class Guide:Form{
   if(IsDisposed||Disposing||!Enabled||changing||loadingOptions)return;
   try{
    if(index==0)ToggleLive(true);
+#if !ACHV
    else if(index==1)navOn.Checked=!navOn.Checked;
    else if(index==2)tasksOn.Checked=!tasksOn.Checked;
+#endif
    else if(index==CornerSwitches.Gear)RestoreMainWindow();
    else if(index==CornerSwitches.Exit)ConfirmExit();
   }catch(Exception ex){Error(ex);}
   if(!IsDisposed)corner.Place(TargetWindow.Active(),CornerMask);
  }
+#if !ACHV
  int CornerMask{get{return (live?1:0)|(navOn.Checked?2:0)|(tasksOn.Checked?4:0);}}
+#else
+ int CornerMask{get{return live?1:0;}}
+#endif
  void EnableLive(bool fromOverlay=false){
   if(!navOn.Checked&&!Tracking)return;
+#if !ACHV
   string enabled=navOn.Checked?(Tracking?"네비게이션 · 도전과제":"네비게이션"):"도전과제";
+#else
+  string enabled="도전과제";
+#endif
   if(!(fromOverlay&&skipLiveWarning.Checked)&&!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
    (Tracking&&collectChoices.Checked?"\r\n선택지 문구는 이 기기에 저장됩니다. 결과는 확인 후 저장하세요.":"")+
    "\r\n\r\n운영사의 오버레이 허용 여부는 확인되지 않았습니다. 실시간 인식을 켤까요?"))return;
+#if !ACHV
   SuspendTasks();  trip.Clear();overlay.Hide();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
+#else
+  SuspendTasks();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
+#endif
   deadline=DateTime.UtcNow.AddMinutes(45);liveButton.Text="실시간 끄기";
   status.Text="게임 대기  ·  카제나가 앞에 있을 때만 읽습니다.";WindowState=FormWindowState.Minimized;
  }
+#if !ACHV
  void StopLive(){SuspendTasks();trip.Clear();epoch++;live=false;expiry=DateTime.MinValue;liveButton.Text="실시간 켜기";overlay.Hide();status.Text="화면 인식 중지  ·  파일 모드";}
+#else
+ void StopLive(){SuspendTasks();epoch++;live=false;expiry=DateTime.MinValue;liveButton.Text="실시간 켜기";status.Text="화면 인식 중지  ·  파일 모드";}
+#endif
  readonly CheckBox related=Option("공통·묶음 안내");
  readonly CheckBox rewards=Option("장비·카드 과제 안내");
  readonly RewardPanel rewardPanel=new RewardPanel();
@@ -1055,8 +1171,9 @@ partial class Guide:Form{
   }
   if(Goal.Local(task)&&visit!=null&&panel.Prompt){
    if(visit.Touched.Contains(task[3])||!visit.Suggested.Add(task[3]))return false;
-   visit.Ask=true;
-   if(visit==panel.Visit)panel.ApplySuggestions();
+   // Keep the suggestion, but never hide choice history while cards are visible.
+   if(!visit.Seen||visit.Review.Ready)visit.Ask=true;
+   if(visit==panel.Visit&&visit.Ask)panel.ApplySuggestions();
    return true;
   }
   if(!allTasks.Checked)return false;
@@ -1097,11 +1214,13 @@ partial class Guide:Form{
   if(!live&&expiry==DateTime.MinValue){if(timer.Interval!=250)timer.Interval=250;return;}
   if(!navOn.Checked&&(!live||!Tracking)){StopLive();return;}
   var now=DateTime.UtcNow;
+#if !ACHV
   if(!live){
    if(now>=expiry){StopLive();return;}
    if(rect.IsEmpty||map.Frame==null||Math.Abs((double)rect.Width/rect.Height-(double)map.Frame.Width/map.Frame.Height)>.035){overlay.Hide();return;}
    overlay.Place(rect,route);return;
   }
+#endif
   Visit watchVisit=Tracking?(hold.Checked?inbox.Current:panel.Visit):null;
   if(pendingSave!=null&&(rect.IsEmpty||pendingSave.Epoch!=epoch))FinishAnswer(false);
   bool watchResult=collectChoices.Checked&&panel.Prompt&&watchVisit!=null&&!watchVisit.Closed&&watchVisit.Scene!=null&&!watchVisit.CompletedOnly&&!watchVisit.Review.Ready;
@@ -1112,7 +1231,7 @@ partial class Guide:Form{
     int top=Recognizer.ChoiceTop(rect.Height);
     using(var strip=new Bitmap(rect.Width,rect.Height-top)){
      using(var brush=Graphics.FromImage(strip))brush.CopyFromScreen(rect.X,rect.Y+top,0,0,strip.Size);
-     if(Recognizer.ContinueButton(strip,rect.Height)&&TargetWindow.Active()==rect){
+     if(Recognizer.ContinueButton(strip,rect.Height)&&!Recognizer.Cards(strip,rect.Height)&&TargetWindow.Active()==rect){
       watchVisit.SeeContinue();next=DateTime.MinValue;ShowTasks(rect);
      }else if(sampling){
       int count;int mark=Recognizer.ChoiceMark(strip,rect.Height,out count);
@@ -1123,8 +1242,14 @@ partial class Guide:Form{
    }catch{watchVisit.Review.Invalidate();}
   }
   if(rect.IsEmpty||rewardPanel.Visible&&rewardPanel.Game!=rect)ClearRewards();
+#if !ACHV
   if(rect.IsEmpty||overlay.Visible&&overlay.Bounds!=rect){overlay.Hide();priorityPanel.Dismiss();}
+#endif
+#if !ACHV
   int refresh=sampling&&!rect.IsEmpty?65:overlay.Visible?80:watchVisit!=null&&watchVisit.Scan.Unsure&&!watchVisit.Ask&&!rect.IsEmpty?100:250;
+#else
+  int refresh=sampling&&!rect.IsEmpty?65:watchVisit!=null&&watchVisit.Scan.Unsure&&!watchVisit.Ask&&!rect.IsEmpty?100:250;
+#endif
   if(timer.Interval!=refresh)timer.Interval=refresh;
   if(rect.IsEmpty||panel.Game!=rect)panel.Hide();
   PlaceAlerts(rect);
@@ -1145,7 +1270,11 @@ partial class Guide:Form{
   try{
    // Keep the current frame visible until a complete replacement is ready.
    bool navigate=navOn.Checked,track=Tracking;
+#if !ACHV
    bool grace=navigate&&overlay.Visible&&(DateTime.UtcNow-lastMap).TotalMilliseconds<300;
+#else
+   bool grace=false;
+#endif
    if(!live||epoch!=id)return;
    DateTime captured=DateTime.UtcNow;
    var frame=TargetWindow.Frame(rect);if(frame==null)return;
@@ -1155,7 +1284,7 @@ partial class Guide:Form{
     watchRewards=Bundle.Read(rules).Any(b=>b.Parent[0]=="0"&&b.Members.Any(a=>a!=null&&RewardHint.CanShow(a,true,false)));
    bool collect=track&&collectChoices.Checked&&choiceLog.Error==""&&rules.Any(Goal.Local);
    var reading=hold.Checked?inbox.Current:panel.Visit;
-   bool continued=false,watchContinue=collect&&panel.Prompt&&reading!=null&&reading.Scene!=null&&!reading.Closed&&!reading.CompletedOnly;
+   bool continued=false,watchContinue=panel.Prompt&&reading!=null&&(reading.Seen||reading.Scene!=null)&&!reading.Closed&&!reading.CompletedOnly;
    bool retryMenu=collect&&reading!=null&&(!reading.Closed||reading.Scene!=null)&&(reading.Scene==null||reading.Scan.Unsure);
    bool menuRead=false,unchangedMenu=false;
    bool established=reading!=null&&reading.Scene!=null&&!reading.Scan.Unsure;
@@ -1181,8 +1310,12 @@ partial class Guide:Form{
     if(navigate||events&&reading!=null&&!reading.Closed&&reading.Name!="")
      scanned=MapReader.Scan(frame,tiles,navigate);
     if(scanned==null&&grace)return new List<Line>();
-    if(scanned==null&&watchContinue)continued=Recognizer.ContinueButton(frame,frame.Height);
-    if(!continued&&scanned==null&&(watch||watchRewards||collect&&events))cards=Recognizer.Cards(frame);
+    if(watch||watchRewards||collect&&events)cards=Recognizer.Cards(frame);
+    if(cards&&scanned!=null&&watchContinue){
+     int visibleSlots;Recognizer.ChoiceMark(frame,frame.Height,out visibleSlots);
+     if(visibleSlots>=2)scanned=null;
+    }
+    if(!cards&&scanned==null&&watchContinue)continued=Recognizer.ContinueButton(frame,frame.Height);
     if(cards&&collect)mark=Recognizer.ChoiceMark(frame,frame.Height,out slots);
     if(cards&&(watchRewards||collect&&events)&&title==""){
      try{
@@ -1209,6 +1342,7 @@ partial class Guide:Form{
      Observe("",false,true);ShowTasks(rect);processed=true;
      next=DateTime.UtcNow.AddMilliseconds(300);return;
     }
+#if !ACHV
     var guidance=trip.Push(scanned,route.Weight,showSecond.Checked,route.Goals);
     status.Text=guidance.Hint;
     lastMap=DateTime.UtcNow;
@@ -1223,10 +1357,15 @@ partial class Guide:Form{
     if(track&&(scanned.Mini||hold.Checked||panel.AllDone)){Observe("",false,true);ShowTasks(rect);}else panel.Hide();
     processed=true;
     return;
+#endif
    }
    if(grace){processed=true;next=DateTime.UtcNow.AddMilliseconds(65);return;}
-   priorityPanel.Dismiss();
+ #if !ACHV
+  priorityPanel.Dismiss();
+#endif
+#if !ACHV
    if(overlay.Visible)overlay.Hide();
+#endif
    string scope="",region=events?Detect(text,rect.Size,out scope):"";
    if(events){
     Observe(region,watch&&cards,false,scope);
@@ -1236,12 +1375,13 @@ partial class Guide:Form{
      if(transientVisit!=null&&!transientVisit.Closed)transientVisit.Scan.Moving();
     }
     var currentVisit=hold.Checked?inbox.Current:panel.Visit;
+    if(continued&&currentVisit!=null&&currentVisit==reading)currentVisit.SeeContinue();
     if(collect&&panel.Prompt&&currentVisit!=null&&!currentVisit.Closed&&currentVisit.Scene!=null){
      var draft=currentVisit.Review;
      if(cards&&!currentVisit.Scan.Unsure)draft.Sample(currentVisit.Scene,mark,slots,captured);
-     if(continued&&currentVisit==reading)currentVisit.SeeContinue();
      draft.Paused=draft.Ready||!cards&&currentVisit.Ask;
     }
+    if(panel.Asking&&panel.Visit.Suggested.Count>0)panel.ApplySuggestions();
     ShowTasks(rect);processed=true;
    }
    else panel.Hide();
@@ -1274,7 +1414,7 @@ partial class Guide:Form{
   TargetWindow.SetProcessDpiAwarenessContext(new IntPtr(-4));
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   try{using(var m=new System.Threading.Mutex(false,@"Local\CZNDistributionFull")){
-    if(!m.WaitOne(0)){MessageBox.Show("통합판이 이미 열려 있습니다.","카오스 도전과제");return 0;}
+    if(!m.WaitOne(0)){MessageBox.Show("CZN HUD, CZN Achv 또는 목록 업데이트 도구가 이미 열려 있습니다.",Edition.Name);return 0;}
     try{using(var form=new Guide()){form.RunApp();}}finally{m.ReleaseMutex();}
   }}catch(Exception e){Error(e);return 1;}return 0;
  }

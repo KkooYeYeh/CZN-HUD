@@ -89,7 +89,7 @@ partial class Guide {
   ocrReady=available;ocrMissing=known&&!available;
   if(!available)nextOcrRetry=DateTime.MinValue;
   SyncOcrControls();
-  DisplayOcr(available?"":known?"도전과제 자동 인식에 한국어 OCR이 필요합니다. 경로 추천은 계속 사용할 수 있습니다.":
+  DisplayOcr(available?"":known?"도전과제 자동 인식에 한국어 OCR이 필요합니다.":
    "윈도우에서 한국어 OCR 상태를 확인할 수 없습니다. 잠시 후 다시 확인하세요.",known&&!available);
   try{
    if(available)Write(OcrMarker,"ko-ok");

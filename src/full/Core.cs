@@ -13,9 +13,13 @@ using Windows.Graphics.Imaging;
 using Windows.Globalization;
 using Windows.Storage.Streams;
 
-[assembly:System.Reflection.AssemblyTitle("Chaos Achievements")]
-[assembly:System.Reflection.AssemblyProduct("Chaos Achievements")]
-[assembly:System.Reflection.AssemblyVersion("1.0.9.0")]
+[assembly:System.Reflection.AssemblyTitle(Edition.Name)]
+[assembly:System.Reflection.AssemblyProduct(Edition.Name)]
+#if ACHV
+[assembly:System.Reflection.AssemblyVersion(Edition.Achv+".0")]
+#elif !FULL
+[assembly:System.Reflection.AssemblyVersion(Edition.Navi+".0")]
+#endif
 class Line {
  public string Text; public Rectangle Box;
  public Line(string t,Rectangle b){Text=t;Box=b;}
@@ -270,13 +274,16 @@ static class Recognizer {
   }
   return h;
  }
- public static bool Cards(Bitmap b){
+ public static bool Cards(Bitmap b){return Cards(b,b.Height);}
+ public static bool Cards(Bitmap b,int fullHeight){
   // Bright bottom edge of the option panels, sampled at normalized coordinates.
-  for(int y=(int)(b.Height*.953);y<=(int)(b.Height*.963);y++){
+  int offset=fullHeight-b.Height;
+  for(int y=(int)(fullHeight*.953)-offset;y<=(int)(fullHeight*.963)-offset;y++){
+   if(y<Math.Max(3,fullHeight/120)||y>=b.Height)continue;
    int run=0;
    for(int i=0;i<240;i++){
     var p=b.GetPixel((i+8)*b.Width/256,y);
-    if(p.R>183&&p.G>183&&p.B>183&&b.GetPixel((i+8)*b.Width/256,y-Math.Max(3,b.Height/120)).G<140){if(++run>=19)return true;}else run=0;
+    if(p.R>183&&p.G>183&&p.B>183&&b.GetPixel((i+8)*b.Width/256,y-Math.Max(3,fullHeight/120)).G<140){if(++run>=19)return true;}else run=0;
    }
   }
   return false;
@@ -491,7 +498,7 @@ class Goal {
 }
 class Visit {
  public string Scope="";
- public string Name="";public bool Seen,Ask,Closed,AtMap;int gaps;
+ public string Name="";public bool Seen,Ask,Closed,AtMap,OpenedManually;
  public bool CompletedOnly;
  public ChoiceScene Scene;
  public MenuScan Scan=new MenuScan();
@@ -502,9 +509,9 @@ class Visit {
  public void ClearMenu(){Scene=null;Scan=new MenuScan();Review=new ChoiceReview();GoalName="";Picking=-1;Roll=0;Paths.Clear();}
  public readonly HashSet<string> Suggested=new HashSet<string>(),Touched=new HashSet<string>();
  // Keep a completed notice across OCR dropouts until a map or another room is identified.
- public void Clear(){ClearMenu();Suggested.Clear();Touched.Clear();Name="";Seen=Ask=Closed=AtMap=CompletedOnly=false;gaps=0;}
+ public void Clear(){ClearMenu();Suggested.Clear();Touched.Clear();Name="";Seen=Ask=Closed=AtMap=CompletedOnly=OpenedManually=false;}
  public void SeeContinue(){
-  if(Closed||CompletedOnly||Scene==null||Review.Left)return;
+  if(Closed||CompletedOnly||!Seen&&Scene==null||Review.Left)return;
   Review.Continued=true;Review.Paused=true;Ask=true;
  }
  public void Observe(string region,bool cards,bool mini,bool prompt,bool pending){
@@ -513,19 +520,27 @@ class Visit {
    else Clear();
    return;
   }
+  if(AtMap&&cards&&(region==""||region==Name)&&CanResume){AtMap=Review.Left=false;}
   if(AtMap||region!=""&&region!=Name)Clear();
   if(region!="")Name=region;
   if(Name=="")return;
-  if(!prompt||!pending){Ask=Seen=false;gaps=0;return;}
-  if(Closed||Ask)return;
-  if(cards){Seen=true;gaps=0;}
-  else if(Seen&&++gaps>=2)Ask=true;
+  if(!prompt||!pending){Ask=Seen=false;return;}
+  // An animation or missed edge is never evidence of a completed choice.
+  if(Closed||!cards)return;
+  Seen=true;
+  if(Ask&&CanResume&&!Review.Left){
+   Ask=false;Review.Continued=Review.Paused=false;
+   Review.Invalidate();
+  }
+ }
+ public bool CanResume{
+  get{return !Closed&&!OpenedManually&&!Review.Manual&&Touched.Count==0&&Suggested.Count==0&&Paths.Count==0;}
  }
 }
 // Track the observed room separately from the unanswered one on screen.
 sealed class VisitInbox {
  readonly List<Visit> queue=new List<Visit>();
- Visit active;
+ Visit active,possibleReturn;
  public Visit Current{get{return active;}}
  public Visit Advance(){
   var previous=active;
@@ -537,7 +552,7 @@ sealed class VisitInbox {
  public IEnumerable<Visit> Open{get{return queue.Where(v=>!v.Closed&&!v.CompletedOnly);}}
  public Visit Head {get{return queue.Count==0?null:queue[0];}}
  public int Waiting {get{return Math.Max(0,queue.Count-1);}}
- public void Clear(){queue.Clear();active=null;}
+ public void Clear(){queue.Clear();active=possibleReturn=null;}
  public void Dismiss(){
   if(Head==null)return;
   Head.Closed=true;queue.RemoveAt(0);
@@ -549,6 +564,16 @@ sealed class VisitInbox {
   if(active!=null&&!queue.Contains(active)&&!active.Closed)active=null;
  }
  public void Observe(string scope,string name,bool cards,bool map,bool prompt,bool text,bool done,List<string[]> rules){
+  // A single spurious map frame can be followed by the very same menu.
+  // A second map frame, another room or a manual review seals the prior visit.
+  if(possibleReturn!=null){
+   if(!map&&cards&&queue.Contains(possibleReturn)&&possibleReturn.CanResume&&
+      (name==""||possibleReturn.Scope==scope&&possibleReturn.Name==name)){
+    active=possibleReturn;active.Review.Left=false;
+   }
+   possibleReturn=null;
+  }
+  if(map&&active!=null&&active.Seen&&!active.CompletedOnly&&!active.Review.Ready&&active.CanResume)possibleReturn=active;
   bool changed=active!=null&&name!=""&&(active.Scope!=scope||active.Name!=name);
   if(map||changed||active!=null&&active.CompletedOnly&&!done){
    if(active!=null&&active.CompletedOnly)queue.Remove(active);
@@ -1212,6 +1237,7 @@ static class MapReader {
 }
 
 // Keep only the graph between frames. No source bitmap or game state is retained.
+#if !ACHV
 sealed class Journey {
  readonly List<List<Node>> cols=new List<List<Node>>();
  Node current;HashSet<Node> expected;
@@ -1784,3 +1810,5 @@ sealed class Journey {
   return result;
  }
 }
+
+#endif

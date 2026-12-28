@@ -15,7 +15,7 @@ partial class Guide {
   table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
   table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
   // Accept LF, CRLF and mixed line endings in the embedded guide.
-  var sections=Resource("Help.txt").Replace("\r\n","\n").Replace('\r','\n')
+  var sections=("프로그램 버전\n"+Edition.VersionInfo+"\n\n"+Resource("Help.txt")).Replace("\r\n","\n").Replace('\r','\n')
        .Split(new[]{"\n\n"},StringSplitOptions.RemoveEmptyEntries);
   foreach(var section in sections){
    var lines=section.Trim().Split('\n');

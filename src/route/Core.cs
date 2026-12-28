@@ -10,7 +10,7 @@ using System.Drawing.Imaging;
 using System.Drawing.Drawing2D;
 [assembly:System.Reflection.AssemblyTitle("Chaos Navigation")]
 [assembly:System.Reflection.AssemblyProduct("Chaos Navigation")]
-[assembly:System.Reflection.AssemblyVersion("1.0.8.0")]
+[assembly:System.Reflection.AssemblyVersion("1.0.9.0")]
 class Node{
  public bool Shop,Ingredient,Cutlery,Sortie;
  public int Points(int[] w){return w[Kind==5?8:Kind]+((Kind==2||Kind==4)&&w.Length>10?w[10]:0)+(Shop&&Kind>=2&&Kind!=6?w[6]:0);}
@@ -474,12 +474,19 @@ static class MapReader {
    return true;
   }
   bool Link(int x,int y,int v,bool mini){
-   int hits=0,dx=mini?50:104,w=mini?52:120,dy=mini?8:22;
+   int hits=0,thin=0,dx=mini?50:104,w=mini?52:120,dy=mini?8:22;
+   // Sample across the line on its shorter axis. A bright panel fills
+   // both sides, while a map link has a darker background on either side.
+   int limit=mini?129:87,step=mini?7:12;
+   int sx=y==v?0:step,sy=y==v?step:0;
    for(int i=1;i<24;i++){
     int a=x+dx+(int)Math.Round(w*i/24.0),b=y+dy+(int)Math.Round((v-y)*i/24.0);
-    if(White(a,b,mini?2:3,2,mini?129:87)>0)hits++;
+    if(White(a,b,mini?2:3,2,limit)==0)continue;
+    hits++;
+    if(!Light(a-sx,b-sy,limit)&&!Light(a+sx,b+sy,limit))thin++;
    }
-   return hits>=18;
+   // Allow crossings, route highlights and badges to obscure some edges.
+   return hits>=18&&thin>=8;
   }
   // Find the pin wherever it has moved. If it has scrolled out, fold
   // the white icon centers into a single 152 px period to register the grid.

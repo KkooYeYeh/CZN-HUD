@@ -103,7 +103,7 @@ partial class Guide{
   rules=season.Data;PopulateGrid();UpdateSummary();
  }
  void UpdateSummary(){
-  Text="Chaos Achievements  통합판 1.0.8   |   "+active;
+  Text="Chaos Achievements  통합판 1.0.9   |   "+active;
   totals.Text=active+"    "+ProgressText(season.Data);
   seasonTitle.Text="사용 중   "+active+"     "+ProgressText(season.Data);
   var lines=new List<string>{"시즌별 진행 현황", ""};

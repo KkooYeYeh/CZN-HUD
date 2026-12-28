@@ -213,6 +213,17 @@ partial class Guide:Form{
  }
  readonly Glass overlay=new Glass();readonly Timer timer=new Timer{Interval=250};
  readonly Button liveButton;
+ readonly CheckBox skipLiveWarning=new OptionBox{
+  Name="skipLiveWarning",Text="LIVE 버튼 경고 해제",AutoSize=true,
+  BackColor=Navy,ForeColor=Color.White,Margin=new Padding(3,2,3,1)
+ };
+ readonly CheckBox startInTray=new OptionBox{
+  Name="startInTray",Text="트레이로 실행",AutoSize=true,
+  BackColor=Navy,ForeColor=Color.White,Margin=new Padding(3,2,3,1)
+ };
+ static readonly string TrayPreference=Path.Combine(Home,"AchievementsTray.txt");
+ bool exiting,confirmingExit,startOcrChecked;
+ readonly CornerSwitches corner=new CornerSwitches();
  List<Line> lines=new List<Line>(); List<string[]> rules;
  bool busy,live,wasRunning,dirty,setting;int request,epoch;DateTime next,expiry,missingSince,deadline;
  Node from;
@@ -275,7 +286,7 @@ partial class Guide:Form{
  protected override void OnLoad(EventArgs e){
   base.OnLoad(e);
   FitMonitor((int)GetDpiForWindow(Handle),Screen.FromHandle(Handle).WorkingArea,Rectangle.Empty);
-  FirstOcrCheck();loaded=true;
+  if(!startOcrChecked)FirstOcrCheck();loaded=true;
  }
  protected override void WndProc(ref Message message){
   if(message.Msg==0x02E0&&loaded&&!fitting&&message.LParam!=IntPtr.Zero){
@@ -475,9 +486,17 @@ partial class Guide:Form{
   AutoScaleMode=AutoScaleMode.None;
   StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(935,640);ClientSize=new Size(1180,770);
   title.ForeColor=Color.White;title.Height=40;
-  liveButton=B("실시간 켜기",()=>{if(live)StopLive();else EnableLive();},true);
+  liveButton=B("실시간 켜기",()=>ToggleLive(false),true);
+  liveButton.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+  var liveColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+   AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
+  liveColumn.Controls.AddRange(new Control[]{liveButton,skipLiveWarning});
+  corner.Toggle=ToggleCorner;
   resetMap=B("지도 다시 읽기",ResetTrip);
-  var header=Toolbar(Bar(title,liveButton,resetMap,B("도움말",()=>tabs.SelectedIndex=4)),fontSize);
+  var launchColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+   AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
+  launchColumn.Controls.AddRange(new Control[]{resetMap,startInTray});
+  var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>tabs.SelectedIndex=4)),fontSize);
   header.BackColor=Navy;header.Padding=new Padding(10,9,10,9);
   status.Dock=DockStyle.Fill;status.Margin=new Padding(13,2,6,4);status.ForeColor=Teal;
   var col=new TableLayoutPanel{Dock=DockStyle.Fill,RowCount=1,ColumnCount=2,MinimumSize=new Size(0,155)};
@@ -501,9 +520,23 @@ partial class Guide:Form{
   chaos.SelectedIndexChanged+=delegate{if(!reloading)ChangeSettings();};
   foreach(var opt in new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices})opt.CheckedChanged+=delegate{ChangeSettings();};
   status.Text=startupNote!=""?startupNote:SyncState();
+  try{startInTray.Checked=File.Exists(TrayPreference)&&File.ReadAllText(TrayPreference).Trim()=="1";}
+  catch(Exception ex){status.Text="트레이 설정 읽기 실패  ·  "+ex.Message;}
+  startInTray.Click+=delegate{
+   try{Write(TrayPreference,startInTray.Checked?"1":"0");}
+   catch(Exception ex){startInTray.Checked=!startInTray.Checked;status.Text="트레이 설정 저장 실패  ·  "+ex.Message;return;}
+   if(startInTray.Checked)ShowTrayNotice();
+  };
+  skipLiveWarning.CheckedChanged+=delegate{
+   if(changing||loadingOptions)return;
+   try{SavePrefs();}catch(Exception ex){status.Text="설정 저장 실패  ·  "+ex.Message;}
+  };
   FormClosing+=delegate(object sender,FormClosingEventArgs e){
-   if(dirty&&e.CloseReason==CloseReason.UserClosing&&!Ask("저장하지 않은 과제 변경을 버리고 닫을까요?")){e.Cancel=true;return;}
-   timer.Stop();epoch++;overlay.Close();priorityPanel.Dispose();panel.Dispose();alerts.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
+   if(!exiting&&e.CloseReason==CloseReason.UserClosing){
+    if(startInTray.Checked){e.Cancel=true;Hide();return;}
+    if(dirty&&!Ask("저장하지 않은 과제 변경을 버리고 닫을까요?")){e.Cancel=true;return;}
+   }
+   timer.Stop();epoch++;corner.Dispose();overlay.Close();priorityPanel.Dispose();panel.Dispose();alerts.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
   };
   timer.Tick+=delegate{try{TickLive();}catch(Exception ex){StopLive();status.Text=ex.Message;}};timer.Start();
  }
@@ -879,7 +912,7 @@ partial class Guide:Form{
   try{
    legacyWeights=String.Join(",",Route.Presets[0]);
    LoadRanks("1,0,0,1,0");
-   navOn.Checked=tasksOn.Checked=true;ReadPrefs();
+   skipLiveWarning.Checked=false;navOn.Checked=tasksOn.Checked=true;ReadPrefs();
   }
   finally{loadingOptions=false;SyncFeatures();}
  }
@@ -894,20 +927,73 @@ partial class Guide:Form{
    LoadRanks(a.Length>6?a[6]:"0,0,0,1,0");
    if(a.Length>8){var flags=a[8].Split(',');if(flags.Length==2){navOn.Checked=flags[0]!="0";tasksOn.Checked=flags[1]!="0";}}
    int seconds;if(a.Length>7&&Int32.TryParse(a[7],out seconds))doneTime.SelectedIndex=Math.Max(0,Array.IndexOf(NoticeSeconds,seconds));
+   skipLiveWarning.Checked=a.Length>9&&a[9]=="1";
    if(a.Length>2){route.Read(a[2]);Calculate();}
   }catch{status.Text="저장된 옵션을 읽지 못했습니다. 값을 확인하세요.";}
  }
- void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+(showDone.Checked?"0":"1")+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+String.Join(",",new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices}.Select(o=>o.Checked?"1":"0"))+"\r\n"+chaos.Text+"\r\n"+RankPrefs()+"\r\n"+DoneSeconds+"\r\n"+(navOn.Checked?"1":"0")+","+(tasksOn.Checked?"1":"0"));}
+ void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+(showDone.Checked?"0":"1")+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+String.Join(",",new[]{topText,askDone,showDone,counts,hold,autoCheck,allTasks,warnDone,rewards,related,collectChoices}.Select(o=>o.Checked?"1":"0"))+"\r\n"+chaos.Text+"\r\n"+RankPrefs()+"\r\n"+DoneSeconds+"\r\n"+(navOn.Checked?"1":"0")+","+(tasksOn.Checked?"1":"0")+"\r\n"+(skipLiveWarning.Checked?"1":"0"));}
  void ShowRoute(){
   if(!navOn.Checked)return;
   if(route.Best.Count<2||map.Frame==null)throw new Exception("실제 지도 파일을 열고 연결된 경로를 먼저 만드세요.");
   if(!Ask("게임이 앞에 있을 때 20초 동안 파일에서 계산한 경로를 투명 창으로 표시합니다. 현재 지도와 파일의 화면 비율 및 위치가 같아야 합니다. 운영사 허용 여부를 확인하셨나요?"))return;
   StopLive();expiry=DateTime.UtcNow.AddSeconds(20);status.Text="지도 표시 대기  ·  20초 후 해제됩니다.";WindowState=FormWindowState.Minimized;
  }
- void EnableLive(){
+ void ToggleLive(bool fromOverlay){
+  if(live)StopLive();else EnableLive(fromOverlay);
+ }
+ void ShowTrayNotice(){
+  MessageBox.Show(this,"창을 닫아도 프로그램은 종료되지 않고 트레이로 이동합니다.\r\n다음 실행부터는 트레이로 시작합니다.\r\n\r\n트레이 아이콘이나 게임 화면의 톱니바퀴를 누르면 창이 다시 열립니다.\r\n프로그램을 종료하려면 게임 화면의 빨간 X를 누르세요.",
+   "트레이로 실행",MessageBoxButtons.OK,MessageBoxIcon.Information);
+ }
+ void ExitProgram(){
+  exiting=true;
+  try{Close();}finally{exiting=false;}
+ }
+ void ConfirmExit(){
+  if(confirmingExit||exiting)return;
+  confirmingExit=true;
+  try{
+   string prompt=dirty?"저장하지 않은 과제 변경을 버리고 카오스 도전과제을 종료할까요?":"카오스 도전과제을 종료할까요?";
+   if(Ask(prompt)&&!IsDisposed)ExitProgram();
+  }finally{confirmingExit=false;}
+ }
+ void RestoreMainWindow(){
+  if(IsDisposed||Disposing||!Enabled)return;
+  if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+  if(!Visible)Show();
+  BringToFront();Activate();
+ }
+ void RunApp(){
+  using(var tray=new NotifyIcon{Text="카오스 도전과제",Icon=Icon}){
+   tray.MouseClick+=delegate(object sender,MouseEventArgs e){
+    if(e.Button==MouseButtons.Left)RestoreMainWindow();
+   };
+   startInTray.CheckedChanged+=delegate{tray.Visible=startInTray.Checked;};
+   tray.Visible=startInTray.Checked;
+   if(!startInTray.Checked){Application.Run(this);return;}
+   // A close request can come from the overlay before the main form is first shown.
+   if(!IsHandleCreated)CreateHandle();
+   FirstOcrCheck();startOcrChecked=true;
+   FormClosed+=delegate{Application.ExitThread();};
+   Application.Run();
+  }
+ }
+ void ToggleCorner(int index){
+  if(IsDisposed||Disposing||!Enabled||changing||loadingOptions)return;
+  try{
+   if(index==0)ToggleLive(true);
+   else if(index==1)navOn.Checked=!navOn.Checked;
+   else if(index==2)tasksOn.Checked=!tasksOn.Checked;
+   else if(index==CornerSwitches.Gear)RestoreMainWindow();
+   else if(index==CornerSwitches.Exit)ConfirmExit();
+  }catch(Exception ex){Error(ex);}
+  if(!IsDisposed)corner.Place(TargetWindow.Active(),CornerMask);
+ }
+ int CornerMask{get{return (live?1:0)|(navOn.Checked?2:0)|(tasksOn.Checked?4:0);}}
+ void EnableLive(bool fromOverlay=false){
   if(!navOn.Checked&&!Tracking)return;
   string enabled=navOn.Checked?(Tracking?"네비게이션 · 도전과제":"네비게이션"):"도전과제";
-  if(!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
+  if(!(fromOverlay&&skipLiveWarning.Checked)&&!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
    (Tracking&&collectChoices.Checked?"\r\n선택지 문구는 이 기기에 저장됩니다. 결과는 확인 후 저장하세요.":"")+
    "\r\n\r\n운영사의 오버레이 허용 여부는 확인되지 않았습니다. 실시간 인식을 켤까요?"))return;
   SuspendTasks();  trip.Clear();overlay.Hide();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
@@ -1006,9 +1092,11 @@ partial class Guide:Form{
   status.Text="완료 저장 "+selected.Length+"개  ·  "+SyncState();
  }
  void TickLive(){
-  if(!live&&expiry==DateTime.MinValue)return;
+  var rect=TargetWindow.Active();
+  corner.Place(rect,CornerMask);
+  if(!live&&expiry==DateTime.MinValue){if(timer.Interval!=250)timer.Interval=250;return;}
   if(!navOn.Checked&&(!live||!Tracking)){StopLive();return;}
-  var now=DateTime.UtcNow;var rect=TargetWindow.Active();
+  var now=DateTime.UtcNow;
   if(!live){
    if(now>=expiry){StopLive();return;}
    if(rect.IsEmpty||map.Frame==null||Math.Abs((double)rect.Width/rect.Height-(double)map.Frame.Width/map.Frame.Height)>.035){overlay.Hide();return;}
@@ -1187,7 +1275,7 @@ partial class Guide:Form{
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   try{using(var m=new System.Threading.Mutex(false,@"Local\CZNDistributionFull")){
     if(!m.WaitOne(0)){MessageBox.Show("통합판이 이미 열려 있습니다.","카오스 도전과제");return 0;}
-    try{Application.Run(new Guide());}finally{m.ReleaseMutex();}
+    try{using(var form=new Guide()){form.RunApp();}}finally{m.ReleaseMutex();}
   }}catch(Exception e){Error(e);return 1;}return 0;
  }
 }

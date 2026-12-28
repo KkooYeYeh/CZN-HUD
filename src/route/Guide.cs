@@ -160,6 +160,17 @@ partial class Guide:Form{
  }
  readonly Glass overlay=new Glass();readonly Timer timer=new Timer{Interval=250};
  readonly Button liveButton;
+ readonly CheckBox skipLiveWarning=new OptionBox{
+  Name="skipLiveWarning",Text="LIVE 버튼 경고 해제",AutoSize=true,
+  BackColor=Navy,ForeColor=Color.White,Margin=new Padding(3,2,3,1)
+ };
+ readonly CheckBox startInTray=new OptionBox{
+  Name="startInTray",Text="트레이로 실행",AutoSize=true,
+  BackColor=Navy,ForeColor=Color.White,Margin=new Padding(3,2,3,1)
+ };
+ static readonly string TrayPreference=Path.Combine(Home,"NavigationTray.txt");
+ bool exiting,confirmingExit;
+ readonly CornerSwitches corner=new CornerSwitches();
  bool busy,live,wasRunning,setting;int request,epoch;DateTime next,expiry,missingSince,deadline;
  Node from;
  readonly Journey trip=new Journey();
@@ -359,20 +370,42 @@ partial class Guide:Form{
   Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Guide).Assembly.Location);
   Storage.Upgrade(Home);
   PrepareStorage();
-  Text="Chaos Navigation  전용판 1.0.8";
+  Text="Chaos Navigation  전용판 1.0.9";
   Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;
   StartPosition=FormStartPosition.CenterScreen;MinimumSize=new Size(935,640);ClientSize=new Size(1180,770);
   title.ForeColor=Color.White;title.Height=40;
-  liveButton=B("실시간 켜기",()=>{if(live)StopLive();else EnableLive();},true);
+  liveButton=B("실시간 켜기",()=>ToggleLive(false),true);
+  liveButton.Anchor=AnchorStyles.Left|AnchorStyles.Right;
+  var liveColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+   AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
+  liveColumn.Controls.AddRange(new Control[]{liveButton,skipLiveWarning});
+  corner.Toggle=ToggleCorner;
   resetMap=B("지도 다시 읽기",ResetTrip);
-  var header=Toolbar(Bar(title,liveButton,resetMap,B("도움말",()=>MessageBox.Show("우선순위 선택 → 실시간 켜기 → 게임에서 M → 지도를 오른쪽으로 천천히 이동\r\n연결 완료가 뜨면 M을 다시 누르세요.\r\n출격 모드를 켜면 층마다 보라색 앵커를 하나 이상 지나는 길을 우선합니다.\r\n빨간색은 추천, 민트색은 동점, 금색은 차선입니다.\r\n\r\n게임 없이 ‘예제 지도’로 경로를 비교할 수 있습니다.",Text))),fontSize);
+  var launchColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
+   AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
+  launchColumn.Controls.AddRange(new Control[]{resetMap,startInTray});
+  var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>MessageBox.Show("우선순위 선택 → 실시간 켜기 → 게임에서 M → 지도를 오른쪽으로 천천히 이동\r\n연결 완료가 뜨면 M을 다시 누르세요.\r\n출격 모드를 켜면 층마다 보라색 앵커를 하나 이상 지나는 길을 우선합니다.\r\n빨간색은 추천, 민트색은 동점, 금색은 차선입니다.\r\n\r\n게임 왼쪽 위의 LIVE로 실시간 인식을 켜거나 끕니다.\r\n‘LIVE 버튼 경고 해제’는 오버레이의 LIVE에만 적용됩니다.\r\n‘트레이로 실행’을 체크하면 창을 닫아도 트레이에 남고 다음 실행부터 트레이로 시작합니다.\r\n톱니바퀴로 창을 열고, 빨간 X로 종료합니다.\r\n\r\n게임 없이 ‘예제 지도’로 경로를 비교할 수 있습니다.",Text))),fontSize);
   header.BackColor=Navy;header.Padding=new Padding(10,9,10,9);
   status.Dock=DockStyle.Fill;status.Margin=new Padding(13,2,6,4);status.ForeColor=Teal;
   Controls.Add(Rows(1,header,FeaturePage(navOn,MapPanel()),status));
   RememberMetrics(this);ReadPrefs();SyncFeatures();SizeText();fontSize.SelectedIndexChanged+=delegate{SizeText();};
   navOn.CheckedChanged+=SetFeature;priorityPanel.Commit=CommitRanks;
-  FormClosing+=delegate{timer.Stop();epoch++;overlay.Dispose();priorityPanel.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}};
+  try{startInTray.Checked=File.Exists(TrayPreference)&&File.ReadAllText(TrayPreference).Trim()=="1";}
+  catch(Exception ex){status.Text="트레이 설정 읽기 실패  ·  "+ex.Message;}
+  startInTray.Click+=delegate{
+   try{Write(TrayPreference,startInTray.Checked?"1":"0");}
+   catch(Exception ex){startInTray.Checked=!startInTray.Checked;status.Text="트레이 설정 저장 실패  ·  "+ex.Message;return;}
+   if(startInTray.Checked)ShowTrayNotice();
+  };
+  skipLiveWarning.CheckedChanged+=delegate{
+   try{SavePrefs();}catch(Exception ex){status.Text="설정 저장 실패  ·  "+ex.Message;}
+  };
+  FormClosing+=delegate(object sender,FormClosingEventArgs e){
+   if(!exiting&&e.CloseReason==CloseReason.UserClosing){
+    if(startInTray.Checked){e.Cancel=true;Hide();return;}
+   }
+   timer.Stop();epoch++;corner.Dispose();overlay.Dispose();priorityPanel.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}};
   timer.Tick+=delegate{try{TickLive();}catch(Exception ex){StopLive();status.Text=ex.Message;}};timer.Start();
  }
  Control MapPanel(){
@@ -461,20 +494,70 @@ partial class Guide:Form{
    int size;if(a.Length>3&&Int32.TryParse(a[3],out size)&&size>=0&&size<4)fontSize.SelectedIndex=size;
    LoadRanks(a.Length>1?a[1]:"0,0,0,1,0");
    if(a.Length>4)navOn.Checked=a[4]!="0";
+   skipLiveWarning.Checked=a.Length>5&&a[5]=="1";
    if(a.Length>2){route.Read(a[2]);Calculate();}
   }catch{status.Text="저장된 옵션을 읽지 못했습니다. 값을 확인하세요.";}
  }
- void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+RankPrefs()+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+(navOn.Checked?"1":"0"));}
+ void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+RankPrefs()+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+(navOn.Checked?"1":"0")+"\r\n"+(skipLiveWarning.Checked?"1":"0"));}
  void ShowRoute(){
   if(!navOn.Checked)return;
   if(route.Best.Count<2||map.Frame==null)throw new Exception("실제 지도 파일을 열고 연결된 경로를 먼저 만드세요.");
   if(!Ask("게임이 앞에 있을 때 20초 동안 파일에서 계산한 경로를 투명 창으로 표시합니다. 현재 지도와 파일의 화면 비율 및 위치가 같아야 합니다. 운영사 허용 여부를 확인하셨나요?"))return;
   StopLive();expiry=DateTime.UtcNow.AddSeconds(20);status.Text="지도 표시 대기  ·  20초 후 해제됩니다.";WindowState=FormWindowState.Minimized;
  }
- void EnableLive(){
+ void ToggleLive(bool fromOverlay){
+  if(live)StopLive();else EnableLive(fromOverlay);
+ }
+ void ShowTrayNotice(){
+  MessageBox.Show(this,"창을 닫아도 프로그램은 종료되지 않고 트레이로 이동합니다.\r\n다음 실행부터는 트레이로 시작합니다.\r\n\r\n트레이 아이콘이나 게임 화면의 톱니바퀴를 누르면 창이 다시 열립니다.\r\n프로그램을 종료하려면 게임 화면의 빨간 X를 누르세요.",
+   "트레이로 실행",MessageBoxButtons.OK,MessageBoxIcon.Information);
+ }
+ void ExitProgram(){
+  exiting=true;
+  try{Close();}finally{exiting=false;}
+ }
+ void ConfirmExit(){
+  if(confirmingExit||exiting)return;
+  confirmingExit=true;
+  try{
+   string prompt="카오스 네비게이션을 종료할까요?";
+   if(Ask(prompt)&&!IsDisposed)ExitProgram();
+  }finally{confirmingExit=false;}
+ }
+ void RestoreMainWindow(){
+  if(IsDisposed||Disposing||!Enabled)return;
+  if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+  if(!Visible)Show();
+  BringToFront();Activate();
+ }
+ void RunApp(){
+  using(var tray=new NotifyIcon{Text="카오스 네비게이션",Icon=Icon}){
+   tray.MouseClick+=delegate(object sender,MouseEventArgs e){
+    if(e.Button==MouseButtons.Left)RestoreMainWindow();
+   };
+   startInTray.CheckedChanged+=delegate{tray.Visible=startInTray.Checked;};
+   tray.Visible=startInTray.Checked;
+   if(!startInTray.Checked){Application.Run(this);return;}
+   // A close request can come from the overlay before the main form is first shown.
+   if(!IsHandleCreated)CreateHandle();
+   FormClosed+=delegate{Application.ExitThread();};
+   Application.Run();
+  }
+ }
+ void ToggleCorner(int index){
+  if(IsDisposed||Disposing||!Enabled)return;
+  try{
+   if(index==0)ToggleLive(true);
+   else if(index==CornerSwitches.Gear)RestoreMainWindow();
+   else if(index==CornerSwitches.Exit)ConfirmExit();
+  }catch(Exception ex){Error(ex);}
+  if(!IsDisposed)corner.Place(TargetWindow.Active(),CornerMask);
+ }
+ int CornerMask{get{return (live?1:0);}}
+ void EnableLive(bool fromOverlay=false){
   if(!navOn.Checked)return;
   string enabled="네비게이션";
-  if(!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
+  if(!(fromOverlay&&skipLiveWarning.Checked)&&!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
    "\r\n\r\n운영사의 오버레이 허용 여부는 확인되지 않았습니다. 실시간 인식을 켤까요?"))return;
   priorityPanel.Dismiss();  trip.Clear();overlay.Hide();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
   deadline=DateTime.UtcNow.AddMinutes(45);liveButton.Text="실시간 끄기";
@@ -482,9 +565,11 @@ partial class Guide:Form{
  }
  void StopLive(){priorityPanel.Dismiss();trip.Clear();epoch++;live=false;expiry=DateTime.MinValue;liveButton.Text="실시간 켜기";overlay.Hide();status.Text="화면 인식 중지  ·  파일 모드";}
  void TickLive(){
-  if(!live&&expiry==DateTime.MinValue)return;
+  var rect=TargetWindow.Active();
+  corner.Place(rect,CornerMask);
+  if(!live&&expiry==DateTime.MinValue){if(timer.Interval!=250)timer.Interval=250;return;}
   if(!navOn.Checked){StopLive();return;}
-  var now=DateTime.UtcNow;var rect=TargetWindow.Active();
+  var now=DateTime.UtcNow;
   if(!live){
    if(now>=expiry){StopLive();return;}
    if(rect.IsEmpty||map.Frame==null||Math.Abs((double)rect.Width/rect.Height-(double)map.Frame.Width/map.Frame.Height)>.035){overlay.Hide();return;}
@@ -536,7 +621,7 @@ partial class Guide:Form{
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
   try{using(var m=new System.Threading.Mutex(false,@"Local\CZNDistributionRoute")){
     if(!m.WaitOne(0)){MessageBox.Show("카오스 네비게이션이 이미 열려 있습니다.","카오스 네비게이션");return 0;}
-    try{Application.Run(new Guide());}finally{m.ReleaseMutex();}
+    try{using(var form=new Guide()){form.RunApp();}}finally{m.ReleaseMutex();}
   }}catch(Exception e){Error(e);return 1;}return 0;
  }
 }

@@ -17,8 +17,8 @@ if($edition -ne 'route'){
   $name='CZN HUD'
   $opts+='/define:FULL'
  }
- $opts+=@('/r:Microsoft.VisualBasic.dll,System.Xml.Linq.dll',"/r:$fw\System.Runtime.dll","/r:$fw\System.Runtime.WindowsRuntime.dll","/resource:$source\Default.tsv,Default.tsv","/resource:$source\$help,Help.txt")
+ $opts+=@('/r:Microsoft.CSharp.dll,Microsoft.VisualBasic.dll,System.Xml.Linq.dll',"/r:$fw\System.Runtime.dll","/r:$fw\System.Runtime.WindowsRuntime.dll","/resource:$source\Default.tsv,Default.tsv","/resource:$source\$help,Help.txt")
  foreach($item in 'Media','Graphics','Foundation','Globalization','Storage'){$opts+="/r:$wm\Windows.$item.winmd"}
 }
-& "$fw\csc.exe" @opts "/win32icon:$source\App.ico" "/out:$dest\$name.exe" "$source\*.cs" "$PSScriptRoot\PortableStorage.cs" "$PSScriptRoot\CornerSwitches.cs" "$PSScriptRoot\Versions.cs"
+& "$fw\csc.exe" @opts "/win32icon:$source\App.ico" "/out:$dest\$name.exe" "$source\*.cs" "$PSScriptRoot\PortableStorage.cs" "$PSScriptRoot\CornerSwitches.cs" "$PSScriptRoot\Versions.cs" "$PSScriptRoot\AppSession.cs" "$PSScriptRoot\NavigationSettings.cs" "$PSScriptRoot\Map.cs" "$PSScriptRoot\Overlay.cs" "$PSScriptRoot\Skin.cs" "$PSScriptRoot\Navigation.cs"
 if($LASTEXITCODE){throw "빌드 실패 $edition"}

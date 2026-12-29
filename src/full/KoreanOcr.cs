@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 partial class Guide {
- // Only the Windows servicing tool needs elevation. Never elevate the game helper.
+ // Installing OCR elevates the Windows servicing tool separately.
  static ProcessStartInfo OcrInstaller(){
   return new ProcessStartInfo{
    FileName=Path.Combine(Environment.SystemDirectory,"dism.exe"),
@@ -82,7 +82,7 @@ partial class Guide {
    epoch++;request++;next=DateTime.MinValue;
    if(!available){
     if(pendingSave!=null)FinishAnswer(false);
-    ClearRewards();panel.Hide();alerts.Hide();
+    ClearRewards();panel.Hide();roomPanel.Forget();RoomEvidence("","");ClearToasts();alerts.Hide();
     if(live&&!navOn.Checked)StopLive();
    }
   }

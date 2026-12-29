@@ -57,6 +57,7 @@ partial class Guide:Form{
  // Native glyphs can retain the primary monitor's DPI. Measure and paint
  // from the same pixel font as the label, keeping native CheckBox input.
  sealed class OptionBox:CheckBox{
+  internal bool Locked;
   const TextFormatFlags Flags=TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter;
   int Side{get{return Math.Max(12,(int)Math.Round(Font.Size));}}
   int Gap{get{return Math.Max(3,Side/4);}}
@@ -76,7 +77,10 @@ partial class Guide:Form{
    // CheckBox may reuse a buffer with no background pass. Repaint the
    // entire invalidated region before drawing the glyph, label and focus.
    using(var bg=new SolidBrush(BackColor))g.FillRectangle(bg,e.ClipRectangle);
-   PaintBox(g,x,y,size,Checked,Enabled,false);
+   if(Locked){
+    g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+    OverlayLayer.CheckMark(g,new Rectangle(x,y,size,size),SystemColors.GrayText,true,false);
+   }else PaintBox(g,x,y,size,Checked,Enabled,false);
    int left=x+size+Gap;
    TextRenderer.DrawText(g,Text,Font,new Rectangle(left,Padding.Top,Width-left-Padding.Right,Height-Padding.Vertical),Enabled?ForeColor:SystemColors.GrayText,Flags);
    if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
@@ -109,55 +113,6 @@ partial class Guide:Form{
  readonly ComboBox primary=Combo(PriorityPanel.Labels.Skip(1).ToArray(),152,0);
  readonly ComboBox secondary=Combo(PriorityPanel.Labels,152,0);
  readonly ComboBox third=Combo(PriorityPanel.Labels,152,0);
- static readonly int[] kinds={0,10,3,4,7,8,9,6,2};
- // Rank IDs remain one-based on disk and in the overlay. Only ranks 2 and 3 allow zero.
- int PrimaryId{get{return primary.SelectedIndex+1;}}
- readonly CheckBox sortieGoal=Option("출격 모드"),eliteGoal=Option("엘리트 전투 3회 이상"),unknownGoal=Option("미확인 구역 3회 이상");
- readonly CheckBox showSecond=Option("차선 표시");
- void Priorities(){
-  if(setting)return;
-  setting=true;
-  try{
-   if(secondary.SelectedIndex==PrimaryId)secondary.SelectedIndex=0;
-   if(secondary.SelectedIndex==0||third.SelectedIndex==PrimaryId||third.SelectedIndex==secondary.SelectedIndex)third.SelectedIndex=0;
-   third.Enabled=secondary.SelectedIndex>0;
-   route.Goals=(sortieGoal.Checked?Route.SortieGoal:0)|(eliteGoal.Checked?1:0)|(unknownGoal.Checked?2:0);
-   route.ShowSecond=showSecond.Checked;
-   route.Weight=Route.Priority(kinds[PrimaryId],kinds[secondary.SelectedIndex],kinds[third.SelectedIndex]);
-  }finally{setting=false;}
-  Calculate();
- }
- // Retain the old first settings line for compatibility without exposing a score editor.
- string legacyWeights=String.Join(",",Route.Presets[0]);
- static int LegacyRank(string weights){
-  int[] presetIds={1,2,5,1,8,3};
-  for(int i=0;i<presetIds.Length;i++)if(weights==String.Join(",",Route.Presets[i]))return presetIds[i];
-  return 1;
- }
- string RankPrefs(){return PrimaryId+","+secondary.SelectedIndex+","+third.SelectedIndex+","+(showSecond.Checked?"1":"0")+","+route.Goals;}
- void LoadRanks(string value){
-  string[] parts=value.Split(',');int a,b,c,goals=0;
-  if(parts.Length==5&&(!Int32.TryParse(parts[4],out goals)||goals<0||goals>7))return;
-  if((parts.Length!=4&&parts.Length!=5)||!Int32.TryParse(parts[2],out c)||c<0||c>=kinds.Length||!Int32.TryParse(parts[0],out a)||!Int32.TryParse(parts[1],out b)||a<0||b<0||a>=kinds.Length||b>=kinds.Length)return;
-  setting=true;
-  try{primary.SelectedIndex=(a==0?LegacyRank(legacyWeights):a)-1;secondary.SelectedIndex=b;third.SelectedIndex=c;showSecond.Checked=parts[3]!="0";sortieGoal.Checked=(goals&Route.SortieGoal)!=0;eliteGoal.Checked=(goals&1)!=0;unknownGoal.Checked=(goals&2)!=0;}finally{setting=false;}
-  Priorities();
- }
- readonly Route route=new Route();
- readonly Stack<string> history=new Stack<string>();
- readonly PriorityPanel priorityPanel=new PriorityPanel();
- int[] CurrentRanks(){return new[]{PrimaryId,secondary.SelectedIndex,third.SelectedIndex,route.Goals};}
- bool CommitRanks(int[] ranks){
-  if(!navOn.Checked)return false;
-  string prior=RankPrefs();
-  try{
-   LoadRanks(String.Join(",",ranks.Take(3))+","+(showSecond.Checked?"1":"0")+","+ranks[3]);
-   SavePrefs();
-  }catch(Exception ex){LoadRanks(prior);status.Text="순위 저장 실패  ·  "+ex.Message;return false;}
-  epoch++;next=DateTime.MinValue;
-  status.Text="순위 저장 완료  ·  경로 다시 계산 중";
-  return true;
- }
  readonly Glass overlay=new Glass();readonly Timer timer=new Timer{Interval=250};
  readonly Button liveButton;
  readonly CheckBox skipLiveWarning=new OptionBox{
@@ -260,7 +215,7 @@ partial class Guide:Form{
   title.Width=Math.Max(Px(210),TextRenderer.MeasureText(title.Text,heading).Width+Px(10));
   title.Height=Px(Math.Max(40,size+22));
   status.Height=summary.Height=Px(Math.Max(35,size+17));
-  foreach(var c in new[]{kind,fontSize,primary,secondary,third}){
+  foreach(var c in new[]{kind,fontSize,primary,secondary,third,sortieMode,sortieCount}){
    c.Width=c.Items.Cast<string>().Max(s=>TextRenderer.MeasureText(s,uiFont).Width)+Px(45);
    c.DropDownWidth=c.Width;
   }
@@ -336,7 +291,7 @@ partial class Guide:Form{
  }
  void SyncFeatures(){
   foreach(var group in featureControls)foreach(var c in group.Value)c.Enabled=group.Key.Checked;
-  resetMap.Enabled=navOn.Checked;
+  resetMap.Enabled=navOn.Checked;EnableGoals();
   liveButton.Enabled=navOn.Checked;
  }
  void SetFeature(object sender,EventArgs e){
@@ -344,14 +299,14 @@ partial class Guide:Form{
   var sw=(MasterSwitch)sender;
   if(sw==navOn){
    overlay.Hide();priorityPanel.Dismiss();expiry=lastMap=lastLine=DateTime.MinValue;
-   trip.Clear();from=null;
+   routeWait.Reset();trip.Clear();from=null;
   }
   if(!navOn.Checked&&live)StopLive();
   status.Text=navOn.Checked?"네비게이션 켜짐":"네비게이션 꺼짐";
   try{SavePrefs();}catch(Exception ex){status.Text="설정 저장 실패  ·  "+ex.Message;}
  }
  void ResetTrip(){
-  epoch++;trip.Clear();priorityPanel.Dismiss();overlay.Hide();expiry=DateTime.MinValue;next=DateTime.MinValue;
+  epoch++;routeWait.Reset();trip.Clear();priorityPanel.Dismiss();overlay.Hide();expiry=DateTime.MinValue;next=DateTime.MinValue;
   status.Text=live?"이전 지도 삭제  ·  M으로 새 지도를 열어 주세요.":"실시간 지도 기록을 비웠습니다.";
  }
  static void PrepareStorage(){
@@ -370,6 +325,7 @@ partial class Guide:Form{
   Icon=System.Drawing.Icon.ExtractAssociatedIcon(typeof(Guide).Assembly.Location);
   Storage.Upgrade(Home);
   PrepareStorage();
+  MigrateNavigation();
   Text=Edition.Caption;
   Font=new Font("맑은 고딕",16,GraphicsUnit.Pixel);ForeColor=Navy;BackColor=Light;
   AutoScaleMode=AutoScaleMode.None;
@@ -385,12 +341,12 @@ partial class Guide:Form{
   var launchColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
    AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
   launchColumn.Controls.AddRange(new Control[]{resetMap,startInTray});
-  var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>MessageBox.Show("우선순위 선택 → 실시간 켜기 → 게임에서 M → 지도를 오른쪽으로 천천히 이동\r\n연결 완료가 뜨면 M을 다시 누르세요.\r\n출격 모드를 켜면 층마다 보라색 앵커를 하나 이상 지나는 길을 우선합니다.\r\n빨간색은 추천, 민트색은 동점, 금색은 차선입니다.\r\n\r\n게임 왼쪽 위의 LIVE로 실시간 인식을 켜거나 끕니다.\r\n‘LIVE 버튼 경고 해제’는 오버레이의 LIVE에만 적용됩니다.\r\n‘트레이로 실행’을 체크하면 창을 닫아도 트레이에 남고 다음 실행부터 트레이로 시작합니다.\r\n톱니바퀴로 창을 열고, 빨간 X로 종료합니다.\r\n\r\n게임 없이 ‘예제 지도’로 경로를 비교할 수 있습니다.",Text))),fontSize);
+  var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>MessageBox.Show("1. 우선순위를 정하고 실시간 켜기를 누르세요.\r\n2. 게임에서 M을 눌러 지도를 열고 보스까지 천천히 넘기세요.\r\n3. 지도 연결 완료가 뜨면 M으로 닫고 초록색 경로를 따라가세요.\r\n\r\n전체 지도 오른쪽 아래에서 순위와 출격 모드를 바꾸고 적용하세요.\r\n안내가 어긋나면 M으로 현재 위치를 다시 보여 주세요.\r\n\r\n톱니바퀴로 창을 열고 LIVE로 인식을 켜거나 끕니다.\r\n트레이 우클릭 → 종료는 즉시 종료됩니다.",Text))),fontSize);
   header.BackColor=Navy;header.Padding=new Padding(10,9,10,9);
   status.Dock=DockStyle.Fill;status.Margin=new Padding(13,2,6,4);status.ForeColor=Teal;
   Controls.Add(Rows(1,header,FeaturePage(navOn,MapPanel()),status));
-  RememberMetrics(this);ReadPrefs();SyncFeatures();SizeText();fontSize.SelectedIndexChanged+=delegate{SizeText();};
-  navOn.CheckedChanged+=SetFeature;priorityPanel.Commit=CommitRanks;
+  RememberMetrics(this);ReadPrefs();LoadNavigation();SyncFeatures();SizeText();fontSize.SelectedIndexChanged+=delegate{SizeText();};
+  navOn.CheckedChanged+=SetFeature;priorityPanel.Commit=CommitRanks;priorityPanel.Trip=trip;priorityPanel.UseMeals=()=>tiles.SeasonMeals;
   try{startInTray.Checked=File.Exists(TrayPreference)&&File.ReadAllText(TrayPreference).Trim()=="1";}
   catch(Exception ex){status.Text="트레이 설정 읽기 실패  ·  "+ex.Message;}
   startInTray.Click+=delegate{
@@ -405,88 +361,9 @@ partial class Guide:Form{
    if(!exiting&&e.CloseReason==CloseReason.UserClosing){
     if(startInTray.Checked){e.Cancel=true;Hide();return;}
    }
-   timer.Stop();epoch++;corner.Dispose();overlay.Dispose();priorityPanel.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}};
+   timer.Stop();epoch++;corner.Dispose();overlay.Dispose();priorityPanel.Dispose();routeWait.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}};
   timer.Tick+=delegate{try{TickLive();}catch(Exception ex){StopLive();status.Text=ex.Message;}};timer.Start();
  }
- Control MapPanel(){
-  map.Map=route;map.Cursor=Cursors.Cross;map.MinimumSize=new Size(0,155);
-  third.Enabled=false;
-  third.SelectedIndexChanged+=delegate{Priorities();};
-  primary.SelectedIndexChanged+=delegate{Priorities();};
-  secondary.SelectedIndexChanged+=delegate{Priorities();};
-  sortieGoal.Checked=eliteGoal.Checked=unknownGoal.Checked=false;
-  sortieGoal.CheckedChanged+=delegate{Priorities();};
-  eliteGoal.CheckedChanged+=delegate{Priorities();};
-  unknownGoal.CheckedChanged+=delegate{Priorities();};
-  showSecond.CheckedChanged+=delegate{Priorities();};
-  map.MouseDown+=delegate(object s,MouseEventArgs e){
-   if(!map.Fit.Contains(e.Location))return;
-   var near=Near(e.Location);from=null;
-   if(e.Button==MouseButtons.Right){if(near!=null){Remember();route.Remove(near);map.Pick=null;Calculate();}return;}
-   if(near!=null){
-    if(map.Pick==near && (ModifierKeys&Keys.Shift)==0){map.Pick=null;map.Invalidate();return;}
-    if((ModifierKeys&(Keys.Shift|Keys.Control))!=0){
-     Remember();int assign=(ModifierKeys&Keys.Shift)!=0?0:kind.SelectedIndex;
-     if(assign<2)foreach(var n in route.Nodes)if(n.Kind==assign)n.Kind=7;
-     near.Kind=assign;map.Pick=null;Calculate();return;
-    }
-    if(map.Pick!=null&&map.Pick!=near){Toggle(map.Pick,near);return;}
-    from=near;map.Pick=near;map.Invalidate();return;
-   }
-   if(route.Nodes.Count>=250){status.Text="지도당 최대 250개입니다.";return;}
-   int type=kind.SelectedIndex;var fit=map.Fit;Remember();
-   if(type<2)foreach(var n in route.Nodes)if(n.Kind==type)n.Kind=7;
-   var node=new Node((float)(e.X-fit.X)/fit.Width,(float)(e.Y-fit.Y)/fit.Height,type);
-   route.Nodes.Add(node);map.Pick=null;if(type==0)kind.SelectedIndex=2;Calculate();
-  };
-  map.MouseUp+=delegate(object s,MouseEventArgs e){var n=Near(e.Location);if(from!=null&&n!=null&&n!=from)Toggle(from,n);from=null;};
-  summary.Dock=DockStyle.Fill;summary.ForeColor=Teal;
-  Priorities();
-  return Rows(4,Toolbar(Bar(B("지도 열기",()=>{var im=OpenImage();if(im==null)return;LoadMap(im);},true),
-    B("지도 연결",MergeMaps),B("예제 지도",DemoMap),kind,B("한 단계 취소",()=>{if(history.Count>0){route.Read(history.Pop());map.Pick=null;Calculate();}}),
-    B("초기화",()=>{Remember();route.Nodes.Clear();route.Mini=route.Auto=false;map.Pick=null;Calculate();}),B("게임에 20초 표시",ShowRoute,true)),navOn),
-    Bar(L("최우선 조건",126),sortieGoal,eliteGoal,unknownGoal,showSecond),
-    Bar(L("1순위",68),primary,L("2순위",68),secondary,L("3순위",68),third),
-    new Label{Text="클릭 추가  ·  두 점 연결/해제  ·  우클릭 삭제  ·  Shift 현재 위치  ·  Ctrl 유형 변경",AutoSize=true,Dock=DockStyle.Fill,Padding=new Padding(5,3,4,6)},map,summary);
- }
-
- void SetMap(Bitmap frame,Route result){
-  StopLive();request++;map.Replace(frame);history.Clear();map.Pick=from=null;
-  route.Auto=result!=null;route.Mini=result!=null&&result.Mini;
-  route.Nodes=result==null?new List<Node>():result.Nodes;Calculate();
-  status.Text=result==null?"자동 인식이 어려운 지도입니다. 현재 위치와 목적지부터 직접 표시하세요.":
-   (frame==null?"연결 지도":result.Mini?"미니맵":"확대 지도")+"  ·  지점 "+route.Nodes.Count+"개  ·  연결 "+route.Nodes.Sum(n=>n.Next.Count)+"개  ·  잘못 읽은 지점과 선은 수정하세요.";
- }
- void LoadMap(Bitmap frame){
-  Route result;
-  try{result=MapReader.Scan(frame,tiles);}catch{frame.Dispose();throw;}
-  SetMap(frame,result);
- }
- void MergeMaps(){
-  using(var dialog=new OpenFileDialog{Title="같은 판의 확대 지도 2~10장 선택 · 열이 겹쳐야 합니다",Filter="확대 지도|*.png;*.jpg;*.jpeg;*.bmp",RestoreDirectory=true,Multiselect=true}){
-   if(dialog.ShowDialog()!=DialogResult.OK)return;
-   if(dialog.FileNames.Length<2||dialog.FileNames.Length>10)throw new Exception("확대 지도 2~10장을 선택하세요.");
-   var parts=new List<Route>();
-   foreach(string file in dialog.FileNames)using(var b=new Bitmap(file)){
-    if((long)b.Width*b.Height>40000000)throw new Exception("이미지가 너무 큽니다.");
-    parts.Add(MapReader.Scan(b,tiles));
-   }
-   SetMap(null,MapReader.Join(parts));
-  }
- }
- void Toggle(Node a,Node b){
-  Remember();if(!a.Next.Remove(b))a.Next.Add(b);map.Pick=null;from=null;Calculate();
- }
- void Remember(){history.Push(route.Save());}
- Node Near(Point p){var r=map.Fit;return route.Nodes.Find(n=>Math.Abs(n.At(r).X-p.X)<Px(16)&&Math.Abs(n.At(r).Y-p.Y)<Px(16));}
- void Calculate(){
-  var s=route.Solve();
-  if(route.Best.Count>0)s=route.ScoreText()+"  ·  "+(route.Best.Count-1)+"회 이동";
-  summary.Text="  "+s;map.Invalidate();
- }
-
- static string demo="850,5000,0,1.2;3000,2700,2,3;3000,7300,3,4;5150,2700,2,5;5150,7300,3,5;7130,5000,5,6;9200,5000,1,";
- void DemoMap(){StopLive();request++;map.Replace(null);history.Clear();route.Read(demo);map.Pick=null;Calculate();status.Text="예제 지도  ·  우선순위를 바꿔 추천 경로를 비교하세요.";}
  void ReadPrefs(){
   try{
    if(!File.Exists(Prefs))return;string[] a=File.ReadAllLines(Prefs);
@@ -498,18 +375,14 @@ partial class Guide:Form{
    if(a.Length>2){route.Read(a[2]);Calculate();}
   }catch{status.Text="저장된 옵션을 읽지 못했습니다. 값을 확인하세요.";}
  }
- void SavePrefs(){Write(Prefs,legacyWeights+"\r\n"+RankPrefs()+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+(navOn.Checked?"1":"0")+"\r\n"+(skipLiveWarning.Checked?"1":"0"));}
- void ShowRoute(){
-  if(!navOn.Checked)return;
-  if(route.Best.Count<2||map.Frame==null)throw new Exception("실제 지도 파일을 열고 연결된 경로를 먼저 만드세요.");
-  if(!Ask("게임이 앞에 있을 때 20초 동안 파일에서 계산한 경로를 투명 창으로 표시합니다. 현재 지도와 파일의 화면 비율 및 위치가 같아야 합니다. 운영사 허용 여부를 확인하셨나요?"))return;
-  StopLive();expiry=DateTime.UtcNow.AddSeconds(20);status.Text="지도 표시 대기  ·  20초 후 해제됩니다.";WindowState=FormWindowState.Minimized;
- }
+ void SavePrefs(){
+  SaveNavigation();
+  Write(Prefs,legacyWeights+"\r\n"+RankPrefs()+"\r\n"+route.Save()+"\r\n"+fontSize.SelectedIndex+"\r\n"+(navOn.Checked?"1":"0")+"\r\n"+(skipLiveWarning.Checked?"1":"0"));}
  void ToggleLive(bool fromOverlay){
   if(live)StopLive();else EnableLive(fromOverlay);
  }
  void ShowTrayNotice(){
-  MessageBox.Show(this,"창을 닫아도 프로그램은 종료되지 않고 트레이로 이동합니다.\r\n다음 실행부터는 트레이로 시작합니다.\r\n\r\n트레이 아이콘이나 게임 화면의 톱니바퀴를 누르면 창이 다시 열립니다.\r\n프로그램을 종료하려면 게임 화면의 빨간 X를 누르세요.",
+  MessageBox.Show(this,"창을 닫아도 프로그램은 종료되지 않고 트레이로 이동합니다.\r\n다음 실행부터는 트레이로 시작합니다.\r\n\r\n트레이 아이콘이나 게임 화면의 톱니바퀴를 누르면 창이 다시 열립니다.\r\n트레이 아이콘을 우클릭해 ‘종료’를 선택하면 즉시 종료됩니다.",
    "트레이로 실행",MessageBoxButtons.OK,MessageBoxIcon.Information);
  }
  void ExitProgram(){
@@ -530,8 +403,16 @@ partial class Guide:Form{
   if(!Visible)Show();
   BringToFront();Activate();
  }
+ ContextMenu CreateTrayMenu(){
+  var menu=new ContextMenu();
+  menu.MenuItems.Add("종료",delegate{
+   if(!exiting&&!IsDisposed&&!Disposing)ExitProgram();
+  });
+  return menu;
+ }
  void RunApp(){
-  using(var tray=new NotifyIcon{Text="CZN Navi",Icon=Icon}){
+  using(var menu=CreateTrayMenu())
+  using(var tray=new NotifyIcon{ContextMenu=menu,Text="CZN Navi",Icon=Icon}){
    tray.MouseClick+=delegate(object sender,MouseEventArgs e){
     if(e.Button==MouseButtons.Left)RestoreMainWindow();
    };
@@ -551,77 +432,24 @@ partial class Guide:Form{
    else if(index==CornerSwitches.Gear)RestoreMainWindow();
    else if(index==CornerSwitches.Exit)ConfirmExit();
   }catch(Exception ex){Error(ex);}
-  if(!IsDisposed)corner.Place(TargetWindow.Active(),CornerMask);
+  if(!IsDisposed)corner.Place(TargetWindow.Active(),live,navOn.Checked,false);
  }
- int CornerMask{get{return (live?1:0);}}
  void EnableLive(bool fromOverlay=false){
   if(!navOn.Checked)return;
   string enabled="네비게이션";
   if(!(fromOverlay&&skipLiveWarning.Checked)&&!Ask(enabled+" 기능을 켭니다.\r\n게임이 앞에 있을 때만 화면을 읽습니다. 화면은 저장하거나 전송하지 않습니다."+
    "\r\n\r\n운영사의 오버레이 허용 여부는 확인되지 않았습니다. 실시간 인식을 켤까요?"))return;
-  priorityPanel.Dismiss();  trip.Clear();overlay.Hide();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
+  priorityPanel.Dismiss();  routeWait.Reset();trip.Clear();overlay.Hide();epoch++;live=true;expiry=DateTime.MinValue;next=DateTime.MinValue;wasRunning=false;
   deadline=DateTime.UtcNow.AddMinutes(45);liveButton.Text="실시간 끄기";
   status.Text="게임 대기  ·  카제나가 앞에 있을 때만 읽습니다.";WindowState=FormWindowState.Minimized;
  }
- void StopLive(){priorityPanel.Dismiss();trip.Clear();epoch++;live=false;expiry=DateTime.MinValue;liveButton.Text="실시간 켜기";overlay.Hide();status.Text="화면 인식 중지  ·  파일 모드";}
- void TickLive(){
-  var rect=TargetWindow.Active();
-  corner.Place(rect,CornerMask);
-  if(!live&&expiry==DateTime.MinValue){if(timer.Interval!=250)timer.Interval=250;return;}
-  if(!navOn.Checked){StopLive();return;}
-  var now=DateTime.UtcNow;
-  if(!live){
-   if(now>=expiry){StopLive();return;}
-   if(rect.IsEmpty||map.Frame==null||Math.Abs((double)rect.Width/rect.Height-(double)map.Frame.Width/map.Frame.Height)>.035){overlay.Hide();return;}
-   overlay.Place(rect,route);return;
-  }
-  if(rect.IsEmpty||overlay.Visible&&overlay.Bounds!=rect){overlay.Hide();priorityPanel.Dismiss();}
-  timer.Interval=overlay.Visible?80:250;
-  if(now<next||busy)return;next=now.AddSeconds(2);
-  if(!TargetWindow.Running()){
-   if((wasRunning&&(now-missingSince).TotalSeconds>9)||(!wasRunning&&now>deadline)){
-    StopLive();
-   }
-   return;
-  }
-  wasRunning=true;missingSince=now;
-  if(!rect.IsEmpty&&(navOn.Checked))LiveFrame(rect);
- }
- async void LiveFrame(Rectangle rect){
-  int id=epoch;busy=true;
-  try{
-   var frame=TargetWindow.Frame(rect);if(frame==null)return;
-   Route scanned;
-   using(frame)scanned=await Task.Run(()=>MapReader.Scan(frame,tiles));
-   if(!live||epoch!=id||IsDisposed||rect!=TargetWindow.Active())return;
-   if(scanned!=null){
-    var guidance=trip.Push(scanned,route.Weight,showSecond.Checked,route.Goals);
-    status.Text=guidance.Hint;
-    lastMap=DateTime.UtcNow;
-    next=lastMap.AddMilliseconds(65);
-    bool transient=guidance.Best.Count==0&&!scanned.Fresh&&overlay.Visible&&
-     overlay.PathMap!=null&&overlay.PathMap.Mini==scanned.Mini&&
-     (lastMap-lastLine).TotalMilliseconds<300&&
-     (guidance.Hint.Contains("확인 중")||guidance.Hint.Contains("현재 위치를 확인")||guidance.Hint.Contains("미니맵에서 위치 대조"));
-    if(guidance.Best.Count>0)lastLine=lastMap;
-    if(!transient)overlay.Place(rect,guidance);
-    if(scanned.Mini)priorityPanel.Dismiss();else priorityPanel.Place(rect,CurrentRanks());
-    return;
-   }
-   if(overlay.Visible&&(DateTime.UtcNow-lastMap).TotalMilliseconds<300){next=DateTime.UtcNow.AddMilliseconds(65);return;
-   }
-   priorityPanel.Dismiss();
-   if(overlay.Visible)overlay.Hide();
-   next=DateTime.UtcNow.AddMilliseconds(250);
-  }catch(Exception ex){if(!IsDisposed){StopLive();status.Text="실시간 중지  ·  "+ex.GetBaseException().Message;}}
-  finally{busy=false;}
- }
+ void StopLive(){priorityPanel.Dismiss();routeWait.Reset();trip.Clear();epoch++;live=false;expiry=DateTime.MinValue;liveButton.Text="실시간 켜기";overlay.Hide();status.Text="화면 인식 중지  ·  파일 모드";}
  [STAThread]static int Main(string[] args){
   TargetWindow.SetProcessDpiAwarenessContext(new IntPtr(-4));
   Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-  try{using(var m=new System.Threading.Mutex(false,@"Local\CZNDistributionRoute")){
-    if(!m.WaitOne(0)){MessageBox.Show("CZN Navi이 이미 열려 있습니다.","CZN Navi");return 0;}
-    try{using(var form=new Guide()){form.RunApp();}}finally{m.ReleaseMutex();}
-  }}catch(Exception e){Error(e);return 1;}return 0;
+  try{
+   string reason=AppSession.Run(delegate{using(var form=new Guide()){form.RunApp();}});
+   if(reason!=null)MessageBox.Show(reason,Edition.Name);
+  }catch(Exception e){Error(e);return 1;}return 0;
  }
 }

@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 sealed class TileProfile{
+ public bool SeasonMeals{get;private set;}
  public readonly int Badge,Meal,Diamond;
  public static readonly int[] Kinds={9,8,7,3,2,4};
  public TileProfile(int badge=9,int meal=8,int diamond=7){
@@ -16,9 +17,8 @@ sealed class TileProfile{
  }
  public static TileProfile Open(string dir){
   string file=Path.Combine(dir,"Tiles.txt");
-  if(!File.Exists(file))return new TileProfile();
-  var a=File.ReadAllText(file).Trim().Split(',').Select(Int32.Parse).ToArray();
-  return new TileProfile(a[0],a[1],a[2]);
+  var a=File.Exists(file)?File.ReadAllText(file).Trim().Split(',').Select(Int32.Parse).ToArray():new[]{9,8,7};
+  return new TileProfile(a[0],a[1],a[2]){SeasonMeals=String.Equals(Path.GetFileName(dir),"Season6",StringComparison.OrdinalIgnoreCase)};
  }
  public string Save(){return Badge+","+Meal+","+Diamond;}
 }
@@ -94,13 +94,12 @@ partial class Guide{
   if(view.Frame!=null)RefreshHits();
   UpdateSummary();
  }
- void SaveAnswers(string[] chosen){
+ List<string[]> PrepareAnswers(string[] chosen){
   var selected=rules.Where(row=>row[1]==panel.Chaos&&row[2]==panel.Visit.Name&&chosen.Contains(row[3])).ToList();
   if(selected.Count!=chosen.Length)throw new InvalidDataException("선택한 과제를 다시 확인해 주세요.");
   var copy=season.Data.Select(a=>(string[])a.Clone()).ToList();
   for(int i=0;i<season.Data.Count;i++)if(selected.Contains(season.Data[i]))copy[i][0]="1";
-  season.Commit(copy);
-  rules=season.Data;PopulateGrid();UpdateSummary();
+  return copy;
  }
  void UpdateSummary(){
   Text=Edition.Caption+"   |   "+active;
@@ -181,7 +180,7 @@ partial class Guide{
  void SaveTiles(){
   var t=new TileProfile(TileProfile.Kinds[badgePick.SelectedIndex],TileProfile.Kinds[mealPick.SelectedIndex],TileProfile.Kinds[diamondPick.SelectedIndex]);
   if(t.Save()!=tiles.Save()){
-   Write(Path.Combine(season.Dir,"Tiles.txt"),t.Save());tiles=t;
+   Write(Path.Combine(season.Dir,"Tiles.txt"),t.Save());tiles=TileProfile.Open(season.Dir);
    ResetTrip();request++;map.Replace(null);history.Clear();map.Pick=from=null;route.Read("");Calculate();SavePrefs();
   }
   status.Text=active+" 타일 설정 저장 완료  ·  다음 지도 인식부터 적용합니다.";
@@ -237,9 +236,9 @@ partial class Guide{
   try{
    active=name;season=target;tiles=profile;LoadChoiceLog();ClearRewards();
 #if !ACHV
-   ResetTrip();request++;alerts.ResetPending();lastTitle=shownTitle="";inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);map.Replace(null);
+   ResetTrip();request++;alerts.ResetPending();ClearToasts();roomPanel.Forget();RoomEvidence("","");inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);map.Replace(null);
 #else
-   ResetTrip();request++;alerts.ResetPending();lastTitle=shownTitle="";inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);
+   ResetTrip();request++;alerts.ResetPending();ClearToasts();roomPanel.Forget();RoomEvidence("","");inbox.Clear();panel.ClearVisit();preview.ClearVisit();view.Replace(null);
 #endif
 #if !ACHV
    lines.Clear();history.Clear();map.Pick=from=null;words.Clear();info.Clear();route.Read("");

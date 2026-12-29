@@ -7,37 +7,6 @@ using System.Drawing;
 using System.Linq;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
-class TargetWindow {
- [StructLayout(LayoutKind.Sequential)]struct Rect {public int l,t,r,b;}
- [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
- [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr w,out uint id);
- [DllImport("user32.dll")]static extern bool GetClientRect(IntPtr w,out Rect r);
- [DllImport("user32.dll")]static extern bool ClientToScreen(IntPtr w,ref Point p);
- [DllImport("user32.dll")]static extern bool IsIconic(IntPtr w);
- [DllImport("user32.dll")]internal static extern bool SetProcessDpiAwarenessContext(IntPtr c);
- public static bool Running(){
-  bool has=false;
-  foreach(var p in Process.GetProcessesByName("ssr-stove-shield"))using(p){has=true;}
-  return has;
- }
- public static Rectangle Active(){
-  IntPtr w=GetForegroundWindow();uint id;Rect r;Point pos=new Point();
-  if(w==IntPtr.Zero||IsIconic(w)||GetWindowThreadProcessId(w,out id)==0)return Rectangle.Empty;
-  bool ok=false;foreach(var p in Process.GetProcessesByName("ssr-stove-shield"))using(p){if(p.Id==id)ok=true;}
-  if(!ok||!GetClientRect(w,out r)||!ClientToScreen(w,ref pos)||r.r<480||r.b<270||r.r>8000||r.b>5000)return Rectangle.Empty;
-  var area=new Rectangle(pos.X,pos.Y,r.r,r.b);
-  return SystemInformation.VirtualScreen.Contains(area)?area:Rectangle.Empty;
- }
- public static Bitmap Frame(Rectangle r){
-  if(Active()!=r||r.IsEmpty)return null;
-  var b=new Bitmap(r.Width,r.Height);
-  try{
-   using(var g=Graphics.FromImage(b))g.CopyFromScreen(r.Location,Point.Empty,r.Size);
-   if(Active()==r)return b;
-  }catch{b.Dispose();throw;}
-  b.Dispose();return null;
- }
-}
 // The panel never activates the game or sends input. Only its own answers are clickable.
 partial class TaskPanel:Form {
  public Visit Visit=new Visit();
@@ -45,6 +14,8 @@ partial class TaskPanel:Form {
  public HashSet<string> Selected=new HashSet<string>();
  public bool ShowText=true,ShowDone=true,Prompt=true;
  public Action<string[]> Answer;
+ public Action<Rectangle> RefreshAfterAction;
+ internal bool SeparateDone;
  public string Notice="",Chaos="";
  public bool ShowCounts=true,Sticky;
  public int Waiting;
@@ -56,7 +27,7 @@ partial class TaskPanel:Form {
  public void StartNotice(){displayed.Reset();if(Visible)displayed.Start();}
  protected override void OnVisibleChanged(EventArgs e){
   base.OnVisibleChanged(e);
-  if(Visible)displayed.Start();else displayed.Stop();
+  if(Visible)displayed.Start();else{displayed.Stop();canvas.Clear();}
  }
  public bool CanSkip{get{return !Visit.Closed&&Items.Any(a=>!a.Done)&&(Prompt||Sticky);}}
  public bool Related=true;
@@ -97,21 +68,24 @@ partial class TaskPanel:Form {
  protected override void OnMouseUp(MouseEventArgs e){
   var id=pressed;pressed=null;
   if(e.Button!=MouseButtons.Left||id==null||id!=Hit(e.Location)||Game!=TargetWindow.Active()||Game.IsEmpty)return;
-  Act(id);Place(Game);
+  RunAction(id);
+ }
+ protected void RunAction(string id){
+  Act(id);if(RefreshAfterAction!=null)RefreshAfterAction(Game);else Place(Game);
  }
  public virtual void Act(string id){
   if(id.StartsWith("menu:")){MenuAction(id.Substring(5));return;}
   if(id=="next")page++;
   else if(id=="ask"){Visit.OpenedManually=Visit.Ask=true;page=0;}
   else if(id=="skip"||id=="save"){
-   if(id=="save"&&Selected.Count==0&&!HasPick)return;
+   if(id=="save"&&(!Asking||Selected.Count==0&&!HasPick))return;
    if(Answer!=null)Answer(id=="skip"?null:Selected.ToArray());
   }else if(id.StartsWith("+")&&Visit.Ask){
    string name=id.Substring(1);
    if(!Items.Any(a=>a.Name==name&&!a.Done))return;
    if(Reviewing){Decide(name,Selected.Contains(name)?0:2);return;}
-   Visit.Touched.Add(name);Visit.Suggested.Remove(name);
-   if(!Selected.Add(name)){Selected.Remove(name);Visit.Paths.Remove(name);}
+   Visit.OverrideSuggestion(name);
+   if(!Selected.Add(name))Selected.Remove(name);
   }
  }
  public void ApplySuggestions(){
@@ -126,15 +100,41 @@ partial class TaskPanel:Form {
  }
  public void ResetView(){page=0;pressed=null;message="";Selected.Clear();buttons.Clear();Notice="";}
  public void ClearVisit(){Waiting=0;displayed.Reset();Visit.Clear();ResetView();Items.Clear();Chaos="";Hide();}
- public bool Asking{get{return Prompt&&Visit.Ask&&!Visit.Closed&&Items.Any(a=>!a.Done);}}
+ public bool Asking{get{return Prompt&&!ChoosingAgain&&Visit.Ask&&!Visit.Closed&&Items.Any(a=>!a.Done);}}
  public List<Goal> Rows(){
-  return Items.Where(a=>a.Done?ShowDone:Asking||ShowText).ToList();
+  return Items.Where(a=>a.Done?ShowDone&&!SeparateDone:Asking||ChoosingAgain||ShowText).ToList();
  }
  public bool CanAsk{get{return !Visit.Closed&&Prompt&&Items.Any(a=>!a.Done);}}
+ // Completion and reward plates share the same fine circuit pattern.
+ internal static void Plate(Graphics g,Rectangle r,Skin s,bool lit=false){
+  var state=g.Save();
+  try{
+   g.SmoothingMode=SmoothingMode.AntiAlias;
+   float z=r.Height/(float)s.I("height"),width=Math.Max(1,s.I("stroke")*z);
+   float x=r.X+width/2,y=r.Y+width/2,right=r.Right-width/2-1,bottom=r.Bottom-width/2-1;
+   using(var bg=new SolidBrush(s.Fill(s.C(lit?"on":"bg"))))
+   using(var pen=new Pen(lit?s.C("active"):s.C("edge"),width)){
+    g.FillRectangle(bg,r);g.DrawRectangle(pen,x,y,right-x,bottom-y);
+    float d=r.Height*.054f;
+    pen.Width=Math.Max(1f,width*.65f);
+    for(int i=0;i<2;i++){
+     float dir=i==0?1:-1,cx=(i==0?x:right)+dir*d*2.2f,cy=(i==0?y:bottom)+dir*d*1.8f;
+     g.DrawEllipse(pen,cx-d,cy-d,2*d,2*d);
+     g.DrawLines(pen,new[]{new PointF(cx+dir*d,cy),new PointF(cx+dir*d*6,cy),new PointF(cx+dir*d*7.8f,cy-dir*d*1.8f)});
+    }
+   }
+  }finally{g.Restore(state);}
+ }
+ internal bool DonePlate{get{return ShowDone&&AllDone&&!Visit.Closed;}}
+ internal int TopSpace(Rectangle game){return Visible&&!DonePlate?Bottom-game.Y+5:0;}
  public virtual Size LayoutFor(Size size){
   var rows=Rows();
   if(Visit.Name==""||Visit.Closed||rows.Count==0)return Size.Empty;
-  unit=Math.Max(24,Math.Min(52,size.Height/31));
+  if(DonePlate){
+   float z=size.Height/1440f;var s=Skin.A07;
+   return new Size((int)Math.Round(s.I("width")*z),(int)Math.Round(s.I("height")*z));
+  }
+  unit=Skin.A01.Scale(Math.Max(24,Math.Min(52,size.Height/31)));
   per=Math.Max(1,Math.Min(3,(int)(size.Height*.14/unit)-1));
   if(Reviewing)per=Math.Max(per,Math.Min(6,Targets.Length));
   int width=Math.Min(size.Width-12,Math.Max(760,(int)(size.Width*.64)));
@@ -142,53 +142,32 @@ partial class TaskPanel:Form {
  }
  // Keep a fixed five-pixel gap at the top of the game client.
  internal const int TopInset=5;
- internal Rectangle BoundsFor(Rectangle game,Size size){
+ internal virtual Rectangle BoundsFor(Rectangle game,Size size){
+  if(DonePlate)return new Rectangle(game.Left+Math.Max(2,game.Width*96/2560-size.Width/2),
+    game.Top+game.Height*(416+Skin.A07.I("gap"))/1440,size.Width,size.Height);
   int top=Offset>0?Offset:TopInset;
   return new Rectangle(game.X+(game.Width-size.Width)/2,game.Y+top,size.Width,size.Height);
  }
- [StructLayout(LayoutKind.Sequential,Pack=1)]
- struct Blend {public byte op,flags,alpha,format;}
- [DllImport("gdi32.dll")]static extern IntPtr CreateCompatibleDC(IntPtr dc);
- [DllImport("gdi32.dll")]static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
- [DllImport("gdi32.dll")]static extern bool DeleteObject(IntPtr obj);
- [DllImport("gdi32.dll")]static extern bool DeleteDC(IntPtr dc);
- [DllImport("user32.dll",SetLastError=true)]
- static extern bool UpdateLayeredWindow(IntPtr hwnd,IntPtr dest,ref Point location,ref Size size,
-    IntPtr source,ref Point origin,int key,ref Blend blend,int flags);
  // Per-pixel alpha keeps text and interactive controls at full contrast.
- protected static Color PanelFill(Color color){return Color.FromArgb(179,color);}
- internal Bitmap RenderPanel(Size size){
-  var image=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-  try{
-   using(var g=Graphics.FromImage(image)){
+ readonly BitmapSlot canvas=new BitmapSlot();
+ protected override void OnHandleDestroyed(EventArgs e){canvas.Clear();base.OnHandleDestroyed(e);}
+ void PaintPanel(Bitmap image){
+  var size=image.Size;
+  using(var g=Graphics.FromImage(image)){
+    g.Clear(Color.Transparent);
     g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
     Draw(g,new Rectangle(Point.Empty,size),true);
    }
+ }
+ internal Bitmap RenderPanel(Size size){
+  var image=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+  try{
+   PaintPanel(image);
    return image;
   }catch{image.Dispose();throw;}
  }
  internal bool PresentPanel(){
-  return PresentLayer(this,RenderPanel);
- }
- internal static bool PresentLayer(Form form,Func<Size,Bitmap> render){
-  Point location=form.Location,origin=Point.Empty;
-  Size size=form.ClientSize;
-  if(size.Width<1||size.Height<1)return false;
-  using(var image=render(size)){
-   IntPtr dc=CreateCompatibleDC(IntPtr.Zero);
-   if(dc==IntPtr.Zero)return false;
-   IntPtr bitmap=IntPtr.Zero,old=IntPtr.Zero;
-   try{
-    bitmap=image.GetHbitmap(Color.FromArgb(0));
-    old=SelectObject(dc,bitmap);
-    var blend=new Blend{alpha=255,format=1};
-    return UpdateLayeredWindow(form.Handle,IntPtr.Zero,ref location,ref size,dc,ref origin,0,ref blend,2);
-   }finally{
-    if(old!=IntPtr.Zero)SelectObject(dc,old);
-    if(bitmap!=IntPtr.Zero)DeleteObject(bitmap);
-    DeleteDC(dc);
-   }
-  }
+  return OverlayLayer.PresentCanvas(this,canvas,PaintPanel);
  }
  public void Place(Rectangle game){
   var size=LayoutFor(game.Size);
@@ -214,34 +193,76 @@ partial class TaskPanel:Form {
    }
   }
  }
- public virtual void Draw(Graphics g,Rectangle r,bool interactive){
-  buttons.Clear();var rows=Rows();int pages=Math.Max(1,(rows.Count+per-1)/per);page%=pages;
-  bool all=AllDone;
-  var green=Color.FromArgb(116,248,145);
-  var mint=all?green:Color.FromArgb(93,240,200);var dark=Color.FromArgb(13,28,45);var gray=Color.FromArgb(218,233,246);
-  int pad=unit/3;
-  using(var normal=new Font("맑은 고딕",unit*.46f,GraphicsUnit.Pixel))
-  using(var heavy=new Font("맑은 고딕",unit*.46f,FontStyle.Bold,GraphicsUnit.Pixel))
-  using(var bg=new SolidBrush(dark)){
-   bg.Color=PanelFill(dark);g.FillRectangle(bg,r.Left,r.Top+unit,r.Width,r.Height-unit);
-   bg.Color=PanelFill(all?Color.FromArgb(15,65,43):Color.FromArgb(25,49,69));g.FillRectangle(bg,r.Left,r.Top,r.Width,unit);
-   bg.Color=mint;g.FillRectangle(bg,r.Left,r.Top,4,r.Height);
-   int right=r.Right-6;
-   Action<string,string,bool> button=(id,label,hot)=>{
-    int w=TextRenderer.MeasureText(label,heavy).Width+pad*2;
-    var box=new Rectangle(right-w,r.Top+3,w,unit-6);right-=w+6;
-    bg.Color=hot?mint:Color.FromArgb(50,78,102);g.FillRectangle(bg,box);
-    LabelAt(g,label,heavy,box,hot?dark:Color.White,true);if(id!="")buttons[box]=id;
-   };
-   if(interactive&&Asking){
-    if(HasPick)button("save","결과 저장",true);
-    else button(Selected.Count==0?"":"save","완료 저장 "+Selected.Count,Selected.Count>0);
-    button("skip",r.Width<720?"건너뛰기":"아니요 · 건너뛰기",false);
-   }else if(interactive){
-    if(CanSkip)button("skip","건너뛰기",false);
-    if(CanAsk)button("ask","완료 확인",true);
+ // Shared header and circuit outline for task progress and completion alerts.
+ protected void FrameTask(Graphics g,Rectangle r,Color edge){
+  int stroke=Skin.A01.I("stripe");
+  if(stroke==0)return;
+  var state=g.Save();
+  try{
+   g.SmoothingMode=SmoothingMode.AntiAlias;
+   float d=Math.Max(1,unit/24f);
+   OverlayInk.Circuit(g,r,edge,Math.Min(stroke,unit/5f),d,d*.68f);
+  }finally{g.Restore(state);}
+ }
+ protected static void Rule(Graphics g,int x1,int y1,int x2,int y2){
+  using(var p=new Pen(Skin.A01.C("divider")))g.DrawLine(p,x1,y1,x2,y2);
+ }
+ static void LockedLabel(Graphics g,Rectangle box,Font font,string label){
+  var ink=Skin.A03.C("muted");
+  int size=Math.Max(7,(int)(font.Size*.9f)),gap=Math.Max(3,size/3);
+  int width=(int)Math.Ceiling(g.MeasureString(label,font).Width);
+  int left=box.Left+Math.Max(2,(box.Width-width-size-gap)/2);
+  var state=g.Save();
+  g.SmoothingMode=SmoothingMode.AntiAlias;
+  OverlayLayer.CheckMark(g,new Rectangle(left,box.Top+(box.Height-size)/2,size,size),ink,true,false);
+  g.Restore(state);
+  LabelAt(g,label,font,new Rectangle(left+size+gap,box.Top,Math.Max(1,box.Right-left-size-gap),box.Height),ink,false);
+ }
+ // Place the secondary action first from the right. Never register a disabled action.
+ protected int TaskActions(Graphics g,Rectangle r,Font font,bool interactive,int pages,
+    string primaryId,string primaryLabel,string secondaryLabel,Color primaryFill,Color secondaryFill,bool confirmOnly=false){
+  var s=Skin.A02;
+  int pad=Math.Max(6,unit/4),right=r.Right-pad;
+  int w=Math.Min(r.Width/4,Math.Max(r.Width*15/100,(int)(font.Size*8.2f+unit*.6f*s.K("pad"))));
+  Action<string,string,Color,bool,int> button=(id,label,fill,hot,width)=>{
+   int inset=Math.Max(3,unit/9);
+   var box=new Rectangle(right-width,r.Top+inset,width,unit-2*inset);
+   right=box.Left-s.I("gap");
+   bool disabled=id=="";
+   using(var brush=new SolidBrush(disabled?Skin.A03.Fill(Skin.A03.C("locked"),"lockedTransparency"):s.Fill(fill)))OverlayInk.Fill(g,brush,box);
+   if(!hot||disabled)using(var p=new Pen(disabled?Color.FromArgb(106,Skin.A03.C("muted")):s.C("edge")))
+    g.DrawRectangle(p,box.Left,box.Top,box.Width-1,box.Height-1);
+   if(disabled)LockedLabel(g,box,font,label);
+   else{
+    LabelAt(g,label,font,box,s.C(hot?"active":"text"),true);
+    if(interactive)buttons[box]=id;
    }
-   if(interactive&&pages>1)button("next",(page+1)+"/"+pages+"  ›",false);
+  };
+  if(secondaryLabel!=null)button("skip",secondaryLabel,confirmOnly?primaryFill:secondaryFill,confirmOnly,w);
+  if(primaryLabel!=null)button(primaryId,primaryLabel,primaryFill,true,w);
+  if(pages>1)button("next",(page+1)+"/"+pages+"  ›",secondaryFill,false,Math.Min(w,unit*3));
+  return right;
+ }
+ public virtual void Draw(Graphics g,Rectangle r,bool interactive){
+  buttons.Clear();
+  if(DonePlate){RoomPanel.DrawButton(g,r,Skin.A07,true,false);return;}
+  var rows=Rows();int pages=Math.Max(1,(rows.Count+per-1)/per);page%=pages;
+  bool all=AllDone;
+  var taskSkin=Skin.A01;var action=Skin.A02;var green=taskSkin.C("done");
+  var mint=all?green:taskSkin.C("accent");var dark=taskSkin.C("bg");var gray=taskSkin.C("subdued");
+  int pad=unit*2/3;
+  using(var normal=new Font("맑은 고딕",unit*.46f*taskSkin.K("font"),taskSkin.I("bodyBold")==1?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel))
+  using(var heavy=new Font("맑은 고딕",unit*.46f*taskSkin.K("font"),taskSkin.Weight,GraphicsUnit.Pixel))
+  using(var bg=new SolidBrush(dark)){
+   bg.Color=taskSkin.Fill(dark);g.FillRectangle(bg,r.Left,r.Top+unit,r.Width,r.Height-unit);
+   bg.Color=taskSkin.Fill(taskSkin.C(all?"finished":"header"));g.FillRectangle(bg,r.Left,r.Top,r.Width,unit);
+   int right=r.Right-6;
+   if(interactive){
+    string primary=Asking?(HasPick?"결과 저장":"완료 저장 "+Selected.Count):CanAsk&&!ChoosingAgain?"완료 확인":null;
+    string secondary=Asking&&r.Width>=720?"아니요 · 건너뛰기":Asking||CanSkip?"건너뛰기":null;
+    string id=!Asking?"ask":HasPick||Selected.Count>0?"save":"";
+    right=TaskActions(g,r,heavy,true,pages,id,primary,secondary,action.C(all?"done":"on"),action.C("bg"));
+   }
    string title=Visit.Name+"   ·   "+(Asking?(r.Width<840?"완료했나요?":"완료했나요?  달성한 과제를 선택하세요"):all?"등록 과제 모두 완료":rows.Count==0?"완료 여부 확인 가능":"도전과제"+(ShowDone?"   "+Items.Count(a=>a.Done)+"/"+Items.Count+" 완료":""));
    if(ShowCounts&&!Asking){
     title=Visit.Name+"  ·  "+Summary();
@@ -255,7 +276,7 @@ partial class TaskPanel:Form {
    if(WithMenu){
     string prefix=Visit.Name+" · "+Log.Caption(Visit.Scene);
     string detail=Asking?title.Substring(Visit.Name.Length).Trim():Targets.Length+"개 진행 중";
-    if(Visit.Scan.Unsure)title=Visit.Name+" · 인식 확인 필요 · 자동 제외 보류";
+    if(NeedsChoiceCheck)title=Visit.Name+(Asking?" · 아래에서 선택한 번호를 확인하세요":" · 인식 확인 필요 · 자동 제외 보류");
     else{
      if(!Asking&&Targets.Any(n=>Log.Labels(Visit.Scene,n).All(t=>t=="해당 없음")))detail="다른 이벤트 확인 필요";
      if(Targets.Any(n=>Log.Labels(Visit.Scene,n).Contains("충돌 확인")))detail="결과 충돌 · 기록 확인 필요";
@@ -263,317 +284,459 @@ partial class TaskPanel:Form {
      if(TextRenderer.MeasureText(title,heavy).Width>right-r.Left-pad)title=Visit.Name+" · "+detail.TrimStart('·',' ');
     }
    }else if(Visit.Scan.Unsure&&!Visit.CompletedOnly)title=Visit.Name+(Visit.Scan.Failures>=3||Asking?" · 인식 확인 필요 · 자동 제외 보류":" · 선택지 인식 확인 중");
+   if(Asking&&Visit.Suggested.Overlaps(Selected)){
+    string source=Visit.Inferred.Overlaps(Selected)?"묶음 완료로 추정":"완료 알림 확인";
+    string check=Reviewing&&!HasPick?"선택 번호와 결과를 확인하세요":HasPick&&Visit.Review.Dice==3?"주사위 결과를 확인하세요":"결과를 확인하세요";
+    title=Visit.Name+"  ·  "+source+"  ·  "+check;
+   }
+   if(ChoosingAgain)title=Visit.Name+"  ·  선택지를 다시 고르세요";
+   if(SeparateDone&&!WithMenu&&!Asking&&!ChoosingAgain&&!Visit.Scan.Unsure)
+    title=Visit.Name+"  ·  미완료 "+Targets.Length+"개";
    if(Waiting>0)title="대기 "+Waiting+"  ·  "+title;
    LabelAt(g,Notice!=""?Notice:title,heavy,new Rectangle(r.Left+pad,r.Top,Math.Max(1,right-r.Left-pad),unit),Notice==""?mint:Color.Gold,false);
    int y=r.Top+unit;
    foreach(var item in rows.Skip(page*per).Take(per)){
     bool chosen=Asking&&Selected.Contains(item.Name);
-    var box=new Rectangle(r.Left+5,y,r.Width-6,unit);
-    if(Asking&&!item.Done){if(!Reviewing)buttons[box]="+"+item.Name;if(chosen){bg.Color=Color.FromArgb(95,17,100,92);g.FillRectangle(bg,box);}}
-    string state=Asking&&!item.Done?(chosen?(Visit.Suggested.Contains(item.Name)?"☑  자동":"☑  선택됨"):"☐  선택"):item.Done?"완료":"진행 중";
-    if(Reviewing&&Asking&&!item.Done)state=Visit.Suggested.Contains(item.Name)?"자동":Visit.Touched.Contains(item.Name)?"직접":Excluded(item.Name)?"자동":Awaiting(item.Name)?"확인 중":"확인";
-    int sw=Reviewing?unit*2:unit*3;
-    LabelAt(g,state,heavy,new Rectangle(r.Left+pad,y,sw,unit),item.Done?green:chosen?mint:Asking?Color.White:Color.FromArgb(255,211,117),false);
-    string desc=item.DisplayName+(String.IsNullOrEmpty(item.Condition)?"":"    "+item.Condition);
+    var box=new Rectangle(r.Left+4,y,r.Width-8,unit);
+    Rule(g,r.Left+1,y,r.Right-2,y);
+    if(Asking&&!item.Done){if(!Reviewing)buttons[box]="+"+item.Name;if(chosen&&!Reviewing){bg.Color=Skin.A05.Fill(Skin.A05.C("selected"));OverlayInk.Fill(g,bg,box);}}
+    string state=Asking&&!item.Done?(chosen?(Visit.Inferred.Contains(item.Name)?"☑  묶음":Visit.Suggested.Contains(item.Name)?"☑  자동":"☑  선택됨"):"☐  선택"):item.Done?"완료":"진행 중";
+    if(Reviewing&&Asking&&!item.Done)state=Visit.Inferred.Contains(item.Name)?"묶음":Visit.Suggested.Contains(item.Name)?"자동":Visit.Touched.Contains(item.Name)?"직접":Excluded(item.Name)?"자동":Awaiting(item.Name)?"확인 중":"확인";
+    int sw=Reviewing?(Asking?unit*2:unit*5/2):unit*3;
+    LabelAt(g,state,heavy,new Rectangle(r.Left+pad,y,sw,unit),item.Done?green:chosen?mint:Asking?taskSkin.C("text"):taskSkin.C("pending"),false);
+    string desc=item.DisplayName+(String.IsNullOrEmpty(item.Condition)?"":"  ·  "+item.Condition);
     int extra=Reviewing&&!item.Done?ReviewRow(g,box,normal,item.Name):0;
-    LabelAt(g,desc,normal,new Rectangle(r.Left+pad+sw,y,Math.Max(1,r.Width-sw-pad*2-extra),unit),item.Done?gray:Color.White,false);
+    LabelAt(g,desc,normal,new Rectangle(r.Left+pad+sw,y,Math.Max(1,r.Width-sw-pad*2-extra),unit),item.Done?gray:taskSkin.C("text"),false);
     y+=unit;
    }
-   if(WithMenu)DrawMenu(g,r,normal);
+   if(WithMenu){
+    Rule(g,r.Left+1,r.Bottom-unit-4,r.Right-2,r.Bottom-unit-4);
+    DrawMenu(g,r,normal);
+   }
+   FrameTask(g,r,taskSkin.C("edge"));
   }
  }
  protected override void OnPaint(PaintEventArgs e){Draw(e.Graphics,ClientRectangle,true);}
 }
-// No focus transfer, keyboard hook or game input. Only this panel's buttons accept clicks.
-#if !ACHV
-sealed class PriorityPanel:Form {
- public static readonly string[] Labels={"없음","전투","미확인","엘리트 전투","기타","휴식","시즌 전용","상점","일반 전투"};
- public Func<int[],bool> Commit;
- readonly Dictionary<Rectangle,string> buttons=new Dictionary<Rectangle,string>();
- public int[] Draft=new int[4];
- int[] saved=new[]{1,0,0,0};
- int slot;
- public bool Open;
- bool failed;
- Rectangle game;
- string pressed;
- public PriorityPanel(){
-  FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.Manual;
-  ShowInTaskbar=false;TopMost=true;DoubleBuffered=true;AutoScaleMode=AutoScaleMode.None;
-  BackColor=Color.FromArgb(13,28,45);
+// CazenaPad 4.14 A cursor (PaintKit), kept local for the standalone HUD.
+static class PaintKit {
+    internal const int CursorWidth=50,CursorHeight=34;
+    internal enum CursorStyle { Green, Red }
+    internal static Bitmap HandCursor(CursorStyle style=CursorStyle.Green){
+       bool red=style==CursorStyle.Red;
+       var icon=new Bitmap(CursorWidth,CursorHeight,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+       Point[] edge={new Point(2,7),new Point(13,7),new Point(25,19),new Point(37,7),
+                     new Point(47,7),new Point(47,12),new Point(27,32),new Point(23,32),new Point(2,12)};
+       Point[][] traces={
+          new[]{new Point(7,3),new Point(14,3),new Point(20,9)},
+          new[]{new Point(43,3),new Point(36,3),new Point(30,9)}
+       };
+       using(var g=Graphics.FromImage(icon))
+       using(var fill=new SolidBrush(red?Color.FromArgb(204,128,27,35):Color.FromArgb(204,0,77,49)))
+       using(var shadow=new Pen(red?Color.FromArgb(238,30,5,9):Color.FromArgb(226,1,22,18),3.6f))
+       using(var rim=new Pen(red?Color.FromArgb(239,86,88):Color.FromArgb(20,231,143),1.35f))
+       using(var led=new Pen(red?Color.FromArgb(255,150,144):Color.FromArgb(144,255,201),1.5f))
+       using(var pin=new SolidBrush(red?Color.FromArgb(255,176,166):Color.FromArgb(168,255,212))){
+          g.SmoothingMode=SmoothingMode.AntiAlias;
+          shadow.LineJoin=rim.LineJoin=led.LineJoin=LineJoin.Round;
+          g.FillPolygon(fill,edge);g.DrawPolygon(shadow,edge);g.DrawPolygon(rim,edge);
+          foreach(var line in traces){
+             g.DrawLines(shadow,line);g.DrawLines(rim,line);
+             g.FillRectangle(pin,line[2].X-1,line[2].Y-1,3,3);
+          }
+          g.DrawLines(led,new[]{new Point(20,29),new Point(23,32),new Point(27,32),new Point(30,29)});
+       }
+       return icon;
+    }
+    internal static Bitmap SideCursor(bool left,CursorStyle style=CursorStyle.Green){
+       var image=HandCursor(style);
+       image.RotateFlip(left?RotateFlipType.Rotate90FlipNone:RotateFlipType.Rotate270FlipNone);
+       return image;
+    }
+}
+
+// The two live task windows share one registration and one cursor.
+// Each panel keeps its own hit map, actions, layout and visibility.
+class KeyboardTaskPanel:TaskPanel {
+ KeyboardTaskPanel above,below;
+ KeyboardTaskPanel Peer{get{return above??below;}}
+ internal void AttachBelow(KeyboardTaskPanel other){below=other;other.above=this;}
+ bool Available{get{return Visible&&IsHandleCreated&&!Disposing&&!IsDisposed&&Ready;}}
+ string alertHeader;
+ protected void ClearKeyFocus(){CursorId=alertHeader=null;}
+ const int FirstId=0x520;
+ static readonly Keys[] input={Keys.Left,Keys.Right,Keys.Up,Keys.Down,Keys.Tab};
+ [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr window,int id,uint modifiers,uint key);
+ [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr window,int id);
+ [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+ readonly Timer checkFocus=new Timer{Interval=50};
+ IntPtr owner,foreground;
+ DateTime retryInput;
+ internal Action<Keys> Unavailable;
+ internal Func<bool> CanInput;
+ internal string CursorId{get;private set;}
+ Visit drawnVisit;
+ ChoiceScene drawnScene;
+ ChoiceReview drawnReview;
+ string drawnName;
+ int drawnSlot,drawnPicking;
+ bool drawnAsking;
+ readonly Bitmap pointer=PaintKit.SideCursor(false);
+ public KeyboardTaskPanel(){
+  SeparateDone=true;
+  checkFocus.Tick+=delegate{
+   if(foreground!=GetForegroundWindow()){
+    if(Peer!=null&&Peer.Visible)Peer.Hide();
+    ReleaseInput();Hide();
+   }else if(owner==IntPtr.Zero)SyncInput();
+  };
  }
- protected override bool ShowWithoutActivation{get{return true;}}
- protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x08080080;return p;}}
+ bool Ready{
+  get{return !Visit.Closed&&!AllDone&&buttons.Count!=0&&(CanInput==null||CanInput());}
+ }
+ void ReleaseInput(){
+  checkFocus.Stop();
+  bool transfer=owner!=IntPtr.Zero;
+  if(transfer){
+   for(int i=0;i<input.Length;i++)UnregisterHotKey(owner,FirstId+i);
+   owner=IntPtr.Zero;
+  }
+  retryInput=DateTime.MinValue;ClearKeyFocus();
+  if(transfer&&Peer!=null&&Peer.Available)Peer.SyncInput();
+ }
+ void SyncInput(){
+  if(!Available){ReleaseInput();return;}
+  if(owner!=IntPtr.Zero)return;
+  if(Peer!=null&&Peer.owner!=IntPtr.Zero){checkFocus.Stop();retryInput=DateTime.MinValue;return;}
+  if(DateTime.UtcNow<retryInput)return;
+  foreground=GetForegroundWindow();
+  if(Game.IsEmpty||Game!=TargetWindow.Active()||foreground!=GetForegroundWindow())return;
+  for(int i=0;i<input.Length;i++){
+   // No modifiers or auto-repeat. Never take e.g. Alt+Tab or Shift+Tab.
+   if(RegisterHotKey(Handle,FirstId+i,0x4000,(uint)input[i]))continue;
+   for(int j=0;j<i;j++)UnregisterHotKey(Handle,FirstId+j);
+   if(retryInput==DateTime.MinValue&&Unavailable!=null)Unavailable(input[i]);
+   retryInput=DateTime.UtcNow.AddSeconds(1);
+   checkFocus.Start();
+   return;
+  }
+  owner=Handle;retryInput=DateTime.MinValue;
+  checkFocus.Start();
+ }
+ protected override void OnVisibleChanged(EventArgs e){
+  base.OnVisibleChanged(e);
+  if(Visible)SyncInput();else ReleaseInput();
+ }
+ protected override void OnHandleDestroyed(EventArgs e){ReleaseInput();base.OnHandleDestroyed(e);}
+ protected override void Dispose(bool disposing){
+  if(disposing){
+   ReleaseInput();
+   if(above!=null)above.below=null;
+   if(below!=null)below.above=null;
+   above=below=null;
+  }
+  base.Dispose(disposing);
+  if(disposing){pointer.Dispose();checkFocus.Dispose();}
+ }
  protected override void WndProc(ref Message m){
-  if(m.Msg==0x21){m.Result=new IntPtr(3);return;}
-  if(m.Msg==0x84){
-   long xy=m.LParam.ToInt64();
-   if(Hit(PointToClient(new Point(unchecked((short)xy),unchecked((short)(xy>>16)))))==null){m.Result=new IntPtr(-1);return;}
+  if(m.Msg==0x0312){
+   int i=m.WParam.ToInt32()-FirstId;
+   if(i>=0&&i<input.Length){
+    if(owner!=IntPtr.Zero&&Available&&!Game.IsEmpty&&Game==TargetWindow.Active()){
+     var peer=Peer;
+     bool pair=peer!=null&&peer.Available&&peer.Game==Game;
+     var target=pair&&(peer.CursorId!=null||CursorId==null&&peer==above)?peer:this;
+     target.RouteKey(input[i],pair);
+    }
+    return;
+   }
   }
   base.WndProc(ref m);
  }
- string Hit(Point p){foreach(var pair in buttons)if(pair.Key.Contains(p))return pair.Value;return null;}
- protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left)pressed=Hit(e.Location);}
- protected override void OnMouseUp(MouseEventArgs e){
-  string id=pressed;pressed=null;
-  if(e.Button!=MouseButtons.Left||id==null||id!=Hit(e.Location)||game.IsEmpty||TargetWindow.Active()!=game)return;
-  Act(id);Place(game,saved);
- }
- public void Act(string id){
-  needsPaint=true;failed=false;
-  if(id=="open"){Draft=(int[])saved.Clone();slot=0;Open=true;}
-  else if(!Open)return;
-  else if(id=="cancel"){Open=false;}
-  else if(id=="sortie")Draft[3]^=Route.SortieGoal;
-  else if(id=="elite")Draft[3]^=1;
-  else if(id=="unknown")Draft[3]^=2;
-  else if(id=="apply"){
-   if(Commit==null||!Commit((int[])Draft.Clone())){failed=true;return;}
-   saved=(int[])Draft.Clone();Open=false;
-  }else if(id.StartsWith("s")){
-   int index=Int32.Parse(id.Substring(1));
-   if(index==0||Draft[index-1]>0)slot=index;
-  }else if(id.StartsWith("v")){
-   int value=Int32.Parse(id.Substring(1));
-   if(value==0){if(slot==0)return;for(int j=slot;j<3;j++)Draft[j]=0;return;}
-   int old=Array.IndexOf(Draft,value,0,3);
-   if(old>=0&&old<slot)return;
-   if(old>slot)Draft[old]=Draft[slot];
-   Draft[slot]=value;slot=Math.Min(2,slot+1);
+ protected override void OnMouseDown(MouseEventArgs e){
+  if(e.Button==MouseButtons.Left){
+   ClearKeyFocus();
+   if(Peer!=null&&Peer.CursorId!=null){Peer.ClearKeyFocus();Peer.RedrawCursor();}
   }
+  base.OnMouseDown(e);
  }
- public void Dismiss(){
-  Open=false;failed=false;pressed=null;buttons.Clear();if(Visible)Hide();
+ bool SameView(){
+  return drawnVisit==Visit&&drawnName==Visit.Name&&drawnScene==Visit.Scene&&drawnReview==Visit.Review&&
+    drawnSlot==Visit.Review.Index&&drawnAsking==Asking&&drawnPicking==Visit.Picking;
  }
- public void Place(Rectangle area,int[] ranks){
-  if(area.IsEmpty||TargetWindow.Active()!=area){Dismiss();return;}
-  bool changed=!saved.SequenceEqual(ranks);
-  game=area;saved=(int[])ranks.Clone();
-  var box=BoxFor(area);
-  if(Visible&&Bounds==box&&!changed&&pressed!=null)return;
-  if(Bounds!=box){Bounds=box;changed=true;buttons.Clear();}
-  if(!Visible||changed||needsPaint){
-   if(!TaskPanel.PresentLayer(this,RenderMenu)){Hide();needsPaint=true;return;}
-   if(!Visible)Show();
-   needsPaint=false;
+ static int X(Rectangle b){return b.Left+b.Width/2;}
+ static int Y(Rectangle b){return b.Top+b.Height/2;}
+ void RedrawCursor(){
+  if(Visible&&!PresentPanel())Hide();
+ }
+ // Move across the seam only when there is no further row in this panel.
+ internal void RouteKey(Keys key,bool pair){
+  if(HandleKey(key)){RedrawCursor();return;}
+  if(!pair||CursorId==null||key!=Keys.Up&&key!=Keys.Down)return;
+  var destination=key==Keys.Up?above:below;
+  if(destination==null||!destination.Ready||!destination.SameView())return;
+  var here=buttons.FirstOrDefault(p=>p.Value==CursorId);
+  if(here.Value==null)return;
+  int x=Left+X(here.Key)-destination.Left;
+  var nearest=destination.buttons.OrderBy(p=>key==Keys.Up?-Y(p.Key):Y(p.Key))
+   .ThenBy(p=>Math.Abs(X(p.Key)-x)).First();
+  ClearKeyFocus();destination.CursorId=nearest.Value;
+  RedrawCursor();destination.RedrawCursor();
+ }
+ // A key only addresses an action still present on this rendered page.
+ internal bool HandleKey(Keys key){
+  if(!Ready||!SameView()){CursorId=null;return false;}
+  var here=buttons.FirstOrDefault(p=>p.Value==CursorId);
+  if(key==Keys.Tab){
+   if(here.Value!=null&&pressed==null)RunAction(here.Value);
+   return false;
   }
+  if(key!=Keys.Left&&key!=Keys.Right&&key!=Keys.Up&&key!=Keys.Down)return false;
+  if(here.Value==null){
+   CursorId=buttons.Values.Contains("ask")?"ask":buttons.Values.Contains("save")?"save":
+    buttons.OrderBy(p=>p.Value=="skip").ThenBy(p=>Y(p.Key)).ThenBy(p=>X(p.Key)).First().Value;
+   return true;
+  }
+  bool horizontal=key==Keys.Left||key==Keys.Right;
+  int dir=key==Keys.Left||key==Keys.Up?-1:1;
+  int cx=X(here.Key),cy=Y(here.Key);
+  var next=horizontal?
+   buttons.Where(p=>Math.Abs(Y(p.Key)-cy)<unit/2&&(X(p.Key)-cx)*dir>0)
+    .OrderBy(p=>Math.Abs(X(p.Key)-cx)).FirstOrDefault():
+   buttons.Where(p=>(Y(p.Key)-cy)*dir>=unit/2)
+    .OrderBy(p=>Math.Abs(Y(p.Key)-cy)).ThenBy(p=>Math.Abs(X(p.Key)-cx)).FirstOrDefault();
+  if(next.Value==null)return false;
+  // The full-width checklist has no horizontal column. Return to the header
+  // action that led into it if that action is still enabled.
+  if(this is CompletionPanel&&!horizontal){
+   if(!here.Value.StartsWith("+"))alertHeader=here.Value;
+   else if(!next.Value.StartsWith("+")&&alertHeader!=null&&buttons.ContainsValue(alertHeader)){
+    CursorId=alertHeader;return true;
+   }
+  }
+  CursorId=next.Value;return true;
  }
- internal Rectangle BoxFor(Rectangle area){
-  int row=Math.Max(19,(int)Math.Round(Math.Min(62,area.Height/23.0)*.70));
-  int units=Open?30:saved[3]!=0?25:14;
-  int width=Math.Min((int)(area.Width*.567),row*units);
-  int height=row*(Open?3:1);
-  return new Rectangle(area.Right-width-area.Width/50,area.Bottom-height-area.Height/80,width,height);
- }
- bool needsPaint;
- internal Bitmap RenderMenu(Size size){
-  var image=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-  try{
-   using(var g=Graphics.FromImage(image))Draw(g,new Rectangle(Point.Empty,size));
-   return image;
-  }catch{image.Dispose();throw;}
- }
- internal static void Flame(Graphics g,float cx,float cy,float h){
+ protected virtual void DrawContents(Graphics g,Rectangle r,bool interactive){base.Draw(g,r,interactive);}
+ public sealed override void Draw(Graphics g,Rectangle r,bool interactive){
+  DrawContents(g,r,interactive);
+  if(!interactive)return;
+  if(!SameView()||!buttons.ContainsValue(CursorId))CursorId=null;
+  drawnVisit=Visit;drawnName=Visit.Name;drawnScene=Visit.Scene;drawnReview=Visit.Review;
+  drawnSlot=Visit.Review.Index;drawnAsking=Asking;drawnPicking=Visit.Picking;
+  if(Visible)SyncInput();
+  if(CursorId==null)return;
+  var box=buttons.First(p=>p.Value==CursorId).Key;
   var state=g.Save();
   try{
-   g.TranslateTransform(cx,cy);g.ScaleTransform(h/24,h/24);
-   using(var path=new GraphicsPath()){
-    path.AddBezier(0,-12, -1,-5, 6,-6, 5,0);
-    path.AddBezier(5,0, 7,-1, 7,-3, 7,-5);
-    path.AddBezier(7,-5, 15,9, 3,13, 0,11);
-    path.AddBezier(0,11, -11,11, -11,2, -7,-4);
-    path.AddBezier(-7,-4, -7,0, -5,1, -5,1);
-    path.AddBezier(-5,1, -6,-6, -2,-10, 0,-12);
-    using(var violet=new SolidBrush(Color.FromArgb(216,146,255)))g.FillPath(violet,path);
-    g.FillPolygon(Brushes.White,new[]{new PointF(0,-3),new PointF(4,5),new PointF(0,11),new PointF(-4,5)});
+   g.SetClip(box,CombineMode.Intersect);
+   int stroke=Math.Max(1,unit/22);
+   using(var dark=new Pen(Color.FromArgb(246,1,22,18),stroke*2+2))
+   using(var edge=new Pen(Color.FromArgb(20,231,143),stroke)){
+    var border=new Rectangle(box.X+stroke,box.Y+stroke,box.Width-2*stroke-1,box.Height-2*stroke-1);
+    g.DrawRectangle(dark,border);g.DrawRectangle(edge,border);
+   }
+   int height=Math.Max(8,Math.Min(box.Height*3/5,unit/2));
+   g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+   int left=box.Left+stroke+2,cy=Y(box);
+   g.DrawImage(pointer,left,cy-height/2,height*pointer.Width/pointer.Height,height);
+   // Keep the leading bevel legible after reducing the cursor to a single row.
+   float u=height*.4f;
+   g.SmoothingMode=SmoothingMode.AntiAlias;
+   using(var tip=new Pen(Color.FromArgb(20,231,143),Math.Max(1.5f,height*.12f))){
+    tip.LineJoin=LineJoin.Round;
+    g.DrawLines(tip,new[]{new PointF(left+u*.34f,cy-u),new PointF(left+u*1.34f,cy),new PointF(left+u*.34f,cy+u)});
    }
   }finally{g.Restore(state);}
  }
- public void Draw(Graphics g,Rectangle r){
-  buttons.Clear();int row=r.Height/(Open?3:1);
-  g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-  g.SmoothingMode=SmoothingMode.AntiAlias;
-  float em=Math.Max(9,Math.Min(row*.46f,r.Width/(Open?66f:saved[3]!=0?53f:34f)));
-  using(var font=new Font("맑은 고딕",em,FontStyle.Bold,GraphicsUnit.Pixel))
-  using(var bg=new SolidBrush(BackColor))
-  using(var pen=new Pen(Color.White))
-  using(var format=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter}){
-   Action<Rectangle,string,string,bool> button=(box,id,label,on)=>{
-    bool goal=Open&&box.Y==r.Y,sortie=id=="sortie";
-    // 30% opacity for panel backgrounds, separate strokes and solid text.
-    bg.Color=Color.FromArgb(77,goal?(on?Color.FromArgb(161,52,255):Color.FromArgb(105,71,163)):
-     on?Color.FromArgb(40,218,184):Color.FromArgb(37,72,106));
-    g.FillRectangle(bg,box);
-    pen.Color=goal?(on?Color.FromArgb(255,211,146,255):Color.FromArgb(154,161,129,214)):
-     on?Color.FromArgb(234,79,243,199):Color.FromArgb(110,100,153,196);
-    pen.Width=on&&row>=30?2:1;
-    g.DrawRectangle(pen,box.Left+1,box.Top+1,box.Width-2,box.Height-2);
-    if(id!="")buttons[box]=id;
-    var text=new RectangleF(box.X+1,box.Y,box.Width-2,box.Height);
-    if(sortie){
-     float h=em*1.26f;
-     float x=box.Left+(box.Width-g.MeasureString(label,font).Width-h)/2;
-     Flame(g,x+h/2,box.Top+box.Height/2,h);
-     text.X+=h*.6f;
-    }
-    var color=id==""?Color.FromArgb(163,183,203):on&&!goal?Color.FromArgb(125,255,220):Color.White;
-    using(var brush=new SolidBrush(Color.FromArgb(228,2,8,25))){
-     text.Offset(1,1);g.DrawString(label,font,brush,text,format);
-     text.Offset(-1,-1);brush.Color=color;g.DrawString(label,font,brush,text,format);
-    }
-   };
-   if(!Open){
-    string label=String.Join(" › ",saved.Take(3).Where(v=>v>0).Select(v=>Labels[v]));
-    if((saved[3]&Route.SortieGoal)!=0)label+="  ·  출격";
-    if((saved[3]&1)!=0)label+="  ·  엘리트 3+";
-    if((saved[3]&2)!=0)label+="  ·  미확인 3+";
-    button(r,"open","우선순위   "+label+"  ▴",false);return;
-   }
-   int a=r.Width*28/100,b=(r.Width+a)/2;
-   bool active=(Draft[3]&Route.SortieGoal)!=0,elite=(Draft[3]&1)!=0,unknown=(Draft[3]&2)!=0;
-   button(new Rectangle(0,0,a,row),"sortie",(active?"[켜짐]  ":"[꺼짐]  ")+"출격 모드",active);
-   button(new Rectangle(a,0,b-a,row),"elite",(elite?"[켜짐]  ":"[꺼짐]  ")+"엘리트 전투 3회 이상",elite);
-   button(new Rectangle(b,0,r.Width-b,row),"unknown",(unknown?"[켜짐]  ":"[꺼짐]  ")+"미확인 구역 3회 이상",unknown);
-   int w=r.Width/5;
-   for(int j=0;j<3;j++){
-    bool enabled=j==0||Draft[j-1]>0;
-    string label=Labels[Draft[j]];
-    button(new Rectangle(j*w,row,w,row),enabled?"s"+j:"",(j+1)+"순위  "+label,slot==j);
-   }
-   button(new Rectangle(3*w,row,w,row),"cancel","취소",false);
-   button(new Rectangle(4*w,row,r.Width-4*w,row),"apply",failed?"저장 실패 · 재시도":"적용·저장",true);
-   int col=0,count=Labels.Length-(slot==0?1:0);
-   foreach(int j in new[]{0,1,8,3,2,7,5,6,4}){
-    if(slot==0&&j==0)continue;
-    int left=r.Width*col/count;col++;
-    bool used=j>0&&Draft.Take(slot).Contains(j);
-    button(new Rectangle(left,2*row,r.Width*col/count-left,row),used?"":"v"+j,Labels[j],Draft[slot]==j);
+}
+
+
+// Both states use the same panel. Visibility is independent of Visit.Review and choice history.
+sealed class RoomPanel:TaskPanel {
+ const int ToggleId=0x417;
+ [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint vk);
+ [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+ [DllImport("user32.dll")]static extern short GetAsyncKeyState(int key);
+ const int Backtick=0xC0;
+ readonly Timer keyTimer=new Timer{Interval=20};
+ bool registered,held;
+ internal Action KeyUnavailable;
+ public RoomPanel(){keyTimer.Tick+=PollBacktick;}
+ static bool Down(int key){return (GetAsyncKeyState(key)&0x8000)!=0;}
+ internal bool KeyEdge(bool down){
+  bool first=down&&!held;held=down;return first;
+ }
+ void PollBacktick(object sender,EventArgs e){
+  if(!Visible||!IsHandleCreated||IsDisposed)return;
+  // WM_HOTKEY and the fallback share one press. Do no foreground lookup on idle ticks.
+  if(!KeyEdge(Down(Backtick)))return;
+  if(Down(0x10)||Down(0x11)||Down(0x12)||Down(0x5B)||Down(0x5C))return;
+  ToggleFromGame();
+ }
+ void ToggleFromGame(){
+  if(!Visible||Game.IsEmpty||Game!=TargetWindow.Active())return;
+  Act("toggle");if(RefreshAfterAction!=null)RefreshAfterAction(Game);
+ }
+ public bool Expanded{get;private set;}
+ string room="",scope="";
+ bool wasDone;
+ string[] completed=new string[0];
+ Rectangle badge,list;
+ int line,head;
+ Skin ButtonSkin{get{return wasDone?Skin.A07:Skin.A09;}}
+ internal bool Matches(TaskPanel source){
+  return Visit==source.Visit&&room==source.Visit.Name&&scope==source.Chaos&&wasDone==source.AllDone;
+ }
+ internal void Bind(TaskPanel source){
+  bool changed=!Matches(source);
+  Visit=source.Visit;Items=source.Items;Chaos=scope=source.Chaos;room=Visit.Name;
+  wasDone=source.AllDone;ShowDone=source.ShowDone;CompletedSeconds=source.CompletedSeconds;
+  if(changed){
+   Expanded=!wasDone;page=0;pressed=null;buttons.Clear();StartNotice();
+  }
+ }
+ internal void Forget(){room="";scope="";pressed=null;buttons.Clear();Hide();}
+ void StartKey(){
+  if(!Visible||!IsHandleCreated||IsDisposed||Disposing||keyTimer.Enabled)return;
+  held=Down(Backtick);
+  registered=RegisterHotKey(Handle,ToggleId,0x4000,Backtick);
+  if(!registered&&KeyUnavailable!=null)KeyUnavailable();
+  keyTimer.Start();
+ }
+ void ReleaseKey(){
+  keyTimer.Stop();held=false;
+  if(registered&&IsHandleCreated)UnregisterHotKey(Handle,ToggleId);
+  registered=false;
+ }
+ protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);StartKey();}
+ protected override void OnHandleDestroyed(EventArgs e){ReleaseKey();base.OnHandleDestroyed(e);}
+ protected override void OnVisibleChanged(EventArgs e){
+  base.OnVisibleChanged(e);
+  if(Visible)StartKey();else{ReleaseKey();pressed=null;}
+ }
+ protected override void Dispose(bool disposing){
+  if(disposing)ReleaseKey();
+  base.Dispose(disposing);
+  if(disposing)keyTimer.Dispose();
+ }
+ protected override void WndProc(ref Message m){
+  if(m.Msg==0x312&&m.WParam.ToInt32()==ToggleId){
+   if(registered&&Visible&&KeyEdge(true))ToggleFromGame();
+   return;
+  }
+  base.WndProc(ref m);
+ }
+ public override void Act(string id){
+  if(id=="toggle"){Expanded=!Expanded;page=0;}
+  else if(id=="more")page++;
+ }
+ public override Size LayoutFor(Size size){
+  if(size.IsEmpty||room==""||Visit.Closed||Items.Count==0||wasDone&&!ShowDone)return Size.Empty;
+  float z=size.Height/1440f;
+  var b=ButtonSkin;
+  badge=new Rectangle(0,0,(int)Math.Round(b.I("width")*z),(int)Math.Round(b.I("height")*z));
+  list=Rectangle.Empty;
+  if(!Expanded||!ShowDone)return badge.Size;
+  completed=Items.Where(a=>a.Done).Select(a=>a.Name).ToArray();
+  var s=Skin.A10;
+  line=Math.Max(1,(int)Math.Round(Math.Max(s.I("height"),40*s.K("font"))*z));
+  head=(int)Math.Round(line*1.32f);
+  int y=badge.Height+(int)Math.Round(s.I("gap")*z);
+  int w=(int)Math.Round(s.I("width")*z);
+  using(var f=ListFont(false))using(var t=ListFont(true)){
+   w=Math.Max(w,TextRenderer.MeasureText(room+"    "+completed.Length+"/"+Items.Count,t).Width+line*2);
+   foreach(string name in completed)w=Math.Max(w,TextRenderer.MeasureText(name,f).Width+line*2);
+  }
+  w=Math.Min(w,Math.Max(1,size.Width*38/100));
+  per=Math.Max(1,(int)(size.Height*.70-(416+b.I("gap"))*z-y-head-line/4)/line);
+  int lines=Math.Max(1,Math.Min(per,completed.Length));
+  int pages=Math.Max(1,(completed.Length+per-1)/per);page%=pages;
+  list=new Rectangle(0,y,w,head+lines*line+line/4);
+  return new Size(Math.Max(list.Width,badge.Width),list.Bottom);
+ }
+ internal override Rectangle BoundsFor(Rectangle game,Size size){
+  var b=ButtonSkin;
+  int scaledHeight=GameFit.Center(game.Size).Height;
+  int x=game.Left+Math.Max(2,(int)Math.Round(scaledHeight*20/1440f));
+  return new Rectangle(x,game.Top+scaledHeight*(416+b.I("gap"))/1440,size.Width,size.Height);
+ }
+ Font ListFont(bool title){
+  var s=Skin.A10;
+  return new Font("맑은 고딕",Math.Max(1,line*(title?.57f:.51f)*s.K("font")),title?FontStyle.Bold:s.Weight,GraphicsUnit.Pixel);
+ }
+ static void CheckMark(Graphics g,float x,float y,float d,Color c){
+  using(var p=new Pen(c,Math.Max(1,d*.39f)))
+   g.DrawLines(p,new[]{new PointF(x-d,y),new PointF(x-d*.3f,y+d*.65f),new PointF(x+d,y-d*.76f)});
+ }
+ internal static void DrawButton(Graphics g,Rectangle box,Skin b,bool done,bool open){
+  var ink=b.C(open?"active":"edge");
+  Plate(g,box,b,open);
+  float h=box.Height,u=Math.Min(h,box.Width/(done?2.5f:2.9f));
+  float d=u*.17f,x=box.X+u*.48f,y=box.Y+h*.5f;
+  var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;
+  if(done)CheckMark(g,x,y,d,ink);
+  else using(var p=new Pen(ink,Math.Max(1,u*.049f)))using(var dot=new SolidBrush(ink)){
+   float r=.22f*u;
+   g.DrawEllipse(p,x-r,y-r,2*r,2*r);g.DrawLine(p,x,y-.13f*u,x,y+.03f*u);
+   g.FillEllipse(dot,x-.035f*u,y+.09f*u,.07f*u,.07f*u);
+  }
+  float cx=box.Right-.44f*u,dy=(open?-1:1)*.069f*u;
+  using(var arrow=new Pen(ink,Math.Max(1,u*.051f))){
+   arrow.StartCap=arrow.EndCap=LineCap.Round;arrow.LineJoin=LineJoin.Round;
+   g.DrawLines(arrow,new[]{new PointF(cx-u*.14f,y-dy),new PointF(cx,y+dy),new PointF(cx+u*.14f,y-dy)});
+  }
+  g.Restore(state);
+  var label=new Rectangle(box.Left+(int)(u*.73),box.Top,box.Width-(int)(u*1.38),box.Height);
+  using(var f=new Font("맑은 고딕",Math.Max(1,Math.Min(h*.43f*b.K("font"),label.Width/(done?2.45f:3.45f))),b.Weight,GraphicsUnit.Pixel))
+   LabelAt(g,done?"완료":"미완료",f,label,open?ink:b.C("text"),true);
+ }
+ public override void Draw(Graphics g,Rectangle r,bool interactive){
+  buttons.Clear();
+  var button=badge;button.Offset(r.Location);
+  DrawButton(g,button,ButtonSkin,wasDone,Expanded);
+  if(interactive)buttons[button]="toggle";
+  if(list.IsEmpty)return;
+  var box=list;box.Offset(r.Location);
+  var s=Skin.A10;
+  var edge=wasDone?s.C("edge"):ButtonSkin.C("on");
+  var background=wasDone?s.C("bg"):ButtonSkin.C("bg");
+  var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;
+  int x=box.X,y=box.Y,w=box.Width,pad=Math.Max(2,line/2);
+  using(var fill=new SolidBrush(s.Fill(background)))
+  using(var p=new Pen(edge,Math.Max(1,line*s.I("stroke")/54f))){
+   float t=p.Width/2+1;
+   g.FillRectangle(fill,box);
+   g.DrawRectangle(p,x+t,y+t,w-2*t,box.Height-2*t);
+   p.Width=Math.Max(1,p.Width*.66f);
+   g.DrawLine(p,x+pad,y+head,box.Right-pad,y+head);
+   for(int k=0;k<2;k++){
+    float dx=k==0?1:-1,px=k==0?x+t:box.Right-t,py=k==0?y+t:box.Bottom-t,u=dx*line*.11f;
+    g.DrawLines(p,new[]{new PointF(px,py+2*u),new PointF(px+2*u,py+u),new PointF(px+6*u,py+u)});
+    g.DrawEllipse(p,px+6*u-Math.Abs(u)*.55f,py+u-Math.Abs(u)*.55f,Math.Abs(u)*1.1f,Math.Abs(u)*1.1f);
    }
   }
+  using(var title=ListFont(true))using(var font=ListFont(false)){
+   string count=completed.Length+"/"+Items.Count;
+   bool more=completed.Length>per;
+   if(more)count+="  ›";
+   int cw=TextRenderer.MeasureText(count,title).Width+pad;
+   LabelAt(g,room,title,new Rectangle(x+pad,y,w-cw-pad*2,head),edge,false);
+   LabelAt(g,count,title,new Rectangle(box.Right-pad-cw,y,cw,head),edge,true);
+   if(more&&interactive)buttons[new Rectangle(x,y,w,head)]="more";
+   if(completed.Length==0)LabelAt(g,"완료한 과제 없음",font,new Rectangle(x+pad,y+head,w-pad*2,line),s.C("text"),false);
+   int row=0;
+   foreach(var name in completed.Skip(page*per).Take(per)){
+    int top=y+head+line*row++;
+    CheckMark(g,x+line*.72f,top+line*.52f,line*.22f,edge);
+    LabelAt(g,name,font,new Rectangle(x+line,top,w-line-pad,line),s.C("text"),false);
+   }
+  }
+  g.Restore(state);
  }
 }
-static class Badge {
- // The full map and minimap share the same strip. Wrap only between complete fields.
- static void PaintHint(Graphics g,Rectangle r,Route path,Font font,float scale){
-  Color mint=Color.FromArgb(125,255,220),amber=Color.FromArgb(255,213,126);
-  Color accent=path.Global?mint:amber;
-  int pad=(int)Math.Ceiling(13*scale),gap=(int)Math.Ceiling(22*scale);
-  int x=r.Left+(int)(r.Width*.024),y=r.Top+(int)(r.Height*(path.Mini?.61:.146));
-  int limit=Math.Max(1,r.Width-2*(x-r.Left)-2*pad);
-  int row=(int)Math.Ceiling(36*scale),icon=(int)Math.Ceiling(24*scale);
-  var hint=String.IsNullOrEmpty(path.GoalText)?path.Hint:path.Hint.Replace(path.GoalText,path.GoalText.Replace(" / ","  ·  "));
-  var parts=hint.Split(new[]{"  ·  "},StringSplitOptions.RemoveEmptyEntries);
-  var cells=new List<Rectangle>();
-  int left=0,line=0,width=0;
-  using(var fmt=new StringFormat{LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap,Trimming=StringTrimming.EllipsisCharacter})
-  using(var edge=new Pen(Color.FromArgb(145,accent),Math.Max(1f,scale))){
-   foreach(string part in parts){
-    int w=Math.Min(limit,(int)Math.Ceiling(g.MeasureString(part,font).Width)+(part.StartsWith("카오스 앵커")?icon:0));
-    if(left>0&&left+w>limit){line++;left=0;}
-    cells.Add(new Rectangle(x+pad+left,y+line*row,w,row));
-    width=Math.Max(width,left+w);left+=w+gap;
-   }
-   var box=new Rectangle(x,y,width+2*pad,(line+1)*row);
-   RouteMark.Frame(g,box,accent,scale);
-   for(int i=0;i<parts.Length;i++){
-    var cell=cells[i];var label=parts[i];int cy=cell.Y+row/2;
-    if(cell.X>x+pad){
-     int div=cell.X-gap/2;
-     edge.Color=Color.FromArgb(145,188,217,239);
-     g.DrawLine(edge,div,cell.Y+row/4,div,cell.Bottom-row/4);
-    }
-    Color color=i==0?accent:Color.White;
-    if(label.StartsWith("카오스 앵커")){
-     if(label.StartsWith("카오스 앵커 파괴 완료")){
-      color=mint;
-      using(var tick=new Pen(mint,Math.Max(2f,scale*2.6f))){
-       tick.LineJoin=LineJoin.Round;
-       g.DrawLines(tick,new[]{new PointF(cell.X,cy),new PointF(cell.X+5*scale,cy+5*scale),new PointF(cell.X+15*scale,cy-6*scale)});
-      }
-     }else{
-      PriorityPanel.Flame(g,cell.X+icon*.38f,cy,21*scale);
-      color=label.StartsWith("카오스 앵커 파괴")?Color.FromArgb(233,209,255):amber;
-     }
-     cell.X+=icon;cell.Width-=icon;
-    }
-    RouteMark.Text(g,cell,label,font,color,scale,fmt);
-   }
-  }
- }
- public static void Paint(Graphics g,Rectangle r,Route path){
-  if(String.IsNullOrEmpty(path.Hint))return;
-  float scale=Math.Max(.72f,Math.Min(1.45f,r.Width/1920f));
-  using(var font=new Font("맑은 고딕",17*scale,FontStyle.Bold,GraphicsUnit.Pixel)){
-   g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-   g.SmoothingMode=SmoothingMode.AntiAlias;
-   PaintHint(g,r,path,font,scale);
-   if(!path.HasPick)return;
-   foreach(int number in path.FirstNumbers.Concat(path.SecondNumbers)){
-    if(number<1||number>path.Arrows.Count)continue;
-    bool primary=number==path.Number,alt=path.SecondNumbers.Contains(number);
-    Color accent=RouteMark.Accent(primary,alt);
-    var p=path.Arrows[number-1];int ax=r.X+p.X*r.Width/2560,ay=r.Y+p.Y*r.Height/1440;
-    float k=r.Width/2560f;
-    var target=new RectangleF(ax-48*k,ay-40*k,104*k,127*k);
-    RouteMark.Target(g,target,accent,scale,primary);
-    RouteMark.Tag(g,r,new Point((int)(target.Left-9*scale),ay),number+"번",primary?"추천":alt?"차선":"동점",font,accent,scale,false);
-   }
-  }
- }
-}
-class Glass:Form{
- public Route PathMap;
- [DllImport("user32.dll",SetLastError=true)]
- static extern bool SetWindowDisplayAffinity(IntPtr window,uint affinity);
- public bool Excluded {get;private set;}
- protected override void OnHandleCreated(EventArgs e){
-  base.OnHandleCreated(e);
-  // Exclude only this top-level guide layer so the game pixels underneath remain readable.
-  Excluded=SetWindowDisplayAffinity(Handle,0x11);
- }
- internal static bool SameDrawing(Route a,Route b){
-  if(a==null||b==null||a.Mini!=b.Mini||a.Global!=b.Global||a.Hint!=b.Hint||
-     a.Number!=b.Number||a.StepBase!=b.StepBase||a.Best.Count!=b.Best.Count||
-     !a.Arrows.SequenceEqual(b.Arrows)||!a.FirstNumbers.SequenceEqual(b.FirstNumbers)||!a.SecondNumbers.SequenceEqual(b.SecondNumbers)||
-     !a.Top.Select(n=>n.Y).SequenceEqual(b.Top.Select(n=>n.Y))||!a.Second.Select(n=>n.Y).SequenceEqual(b.Second.Select(n=>n.Y)))return false;
-  for(int k=0;k<a.Best.Count;k++){
-   var p=a.Best[k];var q=b.Best[k];
-   if(p.Kind!=q.Kind||p.Shop!=q.Shop||Math.Abs(p.X-q.X)>1.1f/2560||Math.Abs(p.Y-q.Y)>1.1f/1440)return false;
-  }
-  return true;
- }
- public Glass(){
-  FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
-  AutoScaleMode=AutoScaleMode.None;
- }
- protected override bool ShowWithoutActivation{get{return true;}}
- protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x080800A0;return p;}}
- protected override void WndProc(ref Message msg){
-  if(msg.Msg==0x84){msg.Result=new IntPtr(-1);return;}base.WndProc(ref msg);
- }
- // A color key cannot represent translucent backgrounds. Blend the whole route once per change.
- internal Bitmap RenderRoute(Size size){
-  var image=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-  try{
-   using(var g=Graphics.FromImage(image)){
-    var area=new Rectangle(Point.Empty,size);
-    g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-    PathMap.Draw(g,area,null,true);
-    Badge.Paint(g,area,PathMap);
-   }
-   return image;
-  }catch{image.Dispose();throw;}
- }
- public void Place(Rectangle r,Route path){
-  if(r.IsEmpty||r!=TargetWindow.Active()|| path==null){Hide();return;}
-  if(Visible&&Bounds==r&&SameDrawing(PathMap,path))return;
-  PathMap=path;
-  if(Bounds!=r)Bounds=r;
-  if(!TaskPanel.PresentLayer(this,RenderRoute)){Hide();return;}
-  if(!Visible)Show();
- }
-}
-#endif
+
+
+// No focus transfer, keyboard hook or game input. Only this panel's buttons accept clicks.
 class Board:Control{
  public float PreviewScale=1;
 #if !ACHV
@@ -618,6 +781,43 @@ class Board:Control{
 }
 
 // A separate, non-activating list. Only the save button invokes CommitSelected.
+sealed class AcquisitionPanel:TaskPanel {
+ protected override CreateParams CreateParams{get{var p=base.CreateParams;p.ExStyle|=0x80020;return p;}}
+ internal string Item;
+ internal Point CardAnchor;
+ internal int Level;
+ int WidthForText;
+ public override Size LayoutFor(Size size){
+  if(String.IsNullOrEmpty(Item))return Size.Empty;
+  var s=Skin.A08;
+  float scale=Math.Max(.5f,size.Height/1440f);
+  unit=(int)Math.Round(s.I("height")*scale);
+  using(var f=PlateFont()){
+   WidthForText=TextRenderer.MeasureText("미완료  ·  ",f).Width;
+   int w=WidthForText+TextRenderer.MeasureText(Item+" 획득",f).Width+(int)Math.Round(2*s.I("pad")*scale);
+   return new Size(Math.Min(w,size.Width*24/100),unit);
+  }
+ }
+ Font PlateFont(){return new Font("맑은 고딕",unit*.43f*Skin.A08.K("font"),Skin.A08.Weight,GraphicsUnit.Pixel);}
+ internal override Rectangle BoundsFor(Rectangle game,Size size){
+  int x=game.Left+CardAnchor.X-size.Width/2;
+  int y=game.Top+CardAnchor.Y-Skin.A08.I("gap")*game.Height/1440-size.Height-Level*(size.Height+4);
+  return new Rectangle(Math.Max(game.Left,Math.Min(x,game.Right-size.Width)),Math.Max(game.Top,y),size.Width,size.Height);
+ }
+ public void Display(Rectangle game,Point anchor,string item,int level){
+  if(Visible&&Game==game&&anchor==CardAnchor&&item==Item&&level==Level)return;
+  CardAnchor=anchor;Item=item;Level=level;Place(game);
+ }
+ public override void Draw(Graphics g,Rectangle r,bool interactive){
+  var s=Skin.A08;Plate(g,r,s);
+  int pad=(int)Math.Round(s.I("pad")*unit/(double)s.I("height"));
+  using(var f=PlateFont()){
+   int label=Math.Min(r.Width/2,WidthForText);
+   LabelAt(g,"미완료  ·",f,new Rectangle(r.Left+pad,r.Top,label,r.Height),s.C("edge"),true);
+   LabelAt(g,Item+" 획득",f,new Rectangle(r.Left+pad+label,r.Top,r.Width-label-2*pad,r.Height),s.C("text"),true);
+  }
+ }
+}
 sealed class RewardPanel:TaskPanel {
  // A layered transparent window passes clicks to the game even across processes.
 
@@ -630,7 +830,7 @@ sealed class RewardPanel:TaskPanel {
  }
  public override Size LayoutFor(Size size){
   if(Hints.Count==0)return Size.Empty;
-  unit=Math.Max(25,Math.Min(54,size.Height/31));
+  unit=Skin.A06.Scale(Math.Max(25,Math.Min(54,size.Height/31)));
   return new Size(Math.Min(size.Width-12,Math.Max(710,size.Width*64/100)),unit*Math.Min(RewardHint.MaxLines,Hints.Count));
  }
  public void Display(Rectangle game,List<RewardHint> list,int below){
@@ -643,22 +843,22 @@ sealed class RewardPanel:TaskPanel {
  }
  public override void Draw(Graphics g,Rectangle r,bool interactive){
   buttons.Clear();
-  using(var f=new Font("맑은 고딕",unit*.47f,FontStyle.Bold,GraphicsUnit.Pixel))
+  using(var f=new Font("맑은 고딕",unit*.47f*Skin.A06.K("font"),Skin.A06.Weight,GraphicsUnit.Pixel))
   using(var brush=new SolidBrush(BackColor)){
-   g.Clear(Offset<Game.Height/2?PanelFill(BackColor):Color.FromArgb(250,BackColor));
+   g.Clear(Skin.A06.Fill(Skin.A06.C("bg"),Offset<Game.Height/2?"transparency":"lower"));
    int y=r.Y;
    foreach(var h in Hints.Take(RewardHint.MaxLines)){
-    brush.Color=Color.FromArgb(255,207,99);
-    g.FillRectangle(brush,r.Left,y,5,unit);
+    brush.Color=Skin.A06.C("text");
+    g.FillRectangle(brush,r.Left,y,Skin.A06.I("stripe"),unit);
     LabelAt(g,h.Caption,f,new Rectangle(r.Left+unit/3,y,r.Width-unit/2,unit),brush.Color,false);
     y+=unit;
    }
   }
  }
 }
-sealed class CompletionPanel:TaskPanel {
+sealed class CompletionPanel:KeyboardTaskPanel {
  public sealed class Entry{
-  public string Name,Key,Id,Detail;
+  public string Name,Key,Id,Detail,Bundle;
   public bool Chosen,Unknown,Warning;
  }
  public bool NeedsRefresh;
@@ -671,14 +871,14 @@ sealed class CompletionPanel:TaskPanel {
   bool unknown=match==null&&warning=="";
   var item=new Entry{Name=name,Key=key,Warning=warning!="",Unknown=unknown,Chosen=!unknown&&warning=="",
    Id=match==null?"":Goal.Id(match),Detail=warning!=""?warning:unknown?"미등록 · 새로 잠금 해제된 과제를 확인하고 목록을 업데이트해 주세요.":
-    (link==""?"":"[묶음 · "+link+"]   ")+String.Join(" / ",new[]{match[6],match[1],match[2]}.Where(v=>v!=""))};
-  Pending.Add(item);NeedsRefresh=true;pressed=null;page=(Pending.Count-1)/per;Invalidate();
+    String.Join(" / ",new[]{match[6],match[1],match[2]}.Where(v=>v!="")),Bundle=String.IsNullOrEmpty(link)?"":"[묶음 · "+link+"]"};
+  ClearKeyFocus();buttons.Clear();Pending.Add(item);NeedsRefresh=true;pressed=null;page=(Pending.Count-1)/per;Invalidate();
  }
  public void ResetPending(){
-  Pending.Clear();ResetView();Hide();
+  ClearKeyFocus();Pending.Clear();ResetView();Hide();
  }
  public void RemoveSaved(){
-  Pending.RemoveAll(e=>e.Chosen&&!e.Warning);ResetView();
+  ClearKeyFocus();Pending.RemoveAll(e=>e.Chosen&&!e.Warning);ResetView();
   if(Pending.Count==0)Hide();
  }
  public override void Act(string id){
@@ -696,40 +896,62 @@ sealed class CompletionPanel:TaskPanel {
  }
  public override Size LayoutFor(Size size){
   if(Pending.Count==0)return Size.Empty;
-  unit=Math.Max(24,Math.Min(52,size.Height/31));per=size.Height<620?2:3;
+  unit=Skin.A05.Scale(Math.Max(24,Math.Min(52,size.Height/31)));per=size.Height<620?2:3;
   return new Size(Math.Min(size.Width-12,Math.Max(760,(int)(size.Width*.64))),unit*(1+Math.Min(per,Pending.Count))+4);
  }
- public override void Draw(Graphics g,Rectangle r,bool interactive){
+ protected override void DrawContents(Graphics g,Rectangle r,bool interactive){
   buttons.Clear();if(Pending.Count==0)return;
   int pages=(Pending.Count+per-1)/per;page%=pages;
-  int n=Pending.Count(e=>e.Chosen&&!e.Warning),pad=unit/3,right=r.Right-6;
-  var mint=Color.FromArgb(112,242,211);var gold=Color.FromArgb(255,201,95);var dark=Color.FromArgb(12,26,42);
-  using(var font=new Font("맑은 고딕",unit*.445f,FontStyle.Bold,GraphicsUnit.Pixel))
-  using(var bg=new SolidBrush(dark)){
-   bg.Color=PanelFill(Color.FromArgb(31,56,82));g.FillRectangle(bg,r.X,r.Y,r.Width,unit);
-   Action<string,string,bool> button=(id,label,hot)=>{
-    int w=TextRenderer.MeasureText(label,font).Width+pad*2;
-    var box=new Rectangle(right-w,r.Y+3,w,unit-6);right-=w+6;
-    bg.Color=hot?mint:Color.FromArgb(51,80,112);g.FillRectangle(bg,box);
-    LabelAt(g,label,font,box,hot?dark:Color.White,true);if(interactive&&id!="")buttons[box]=id;
-   };
-   if(Pending.Any(e=>!e.Warning))button(n>0?"save":"","완료 저장 "+n,n>0);
-   button("skip",Pending.All(e=>e.Warning)?"확인":"전체 건너뛰기",false);
-   if(pages>1)button("next",(page+1)+"/"+pages+"  ›",false);
-   bool missing=Pending.Any(e=>e.Unknown),warn=missing||Pending.Any(e=>e.Warning);
+  int n=Pending.Count(e=>e.Chosen&&!e.Warning),pad=unit*2/3;
+  var s=Skin.A05;var mint=s.C("accent");var gold=s.C("warn");
+  bool missing=Pending.Any(e=>e.Unknown),warn=missing||Pending.Any(e=>e.Warning);
+  bool onlyWarnings=Pending.All(e=>e.Warning);
+  using(var font=new Font("맑은 고딕",unit*.46f*s.K("font"),s.Weight,GraphicsUnit.Pixel))
+  using(var bg=new SolidBrush(s.Fill(s.C("header")))){
+   g.FillRectangle(bg,r.X,r.Y,r.Width,unit);
+   int right=TaskActions(g,r,font,interactive,pages,n>0?"save":"",onlyWarnings?null:"완료 저장 "+n,
+    onlyWarnings?"확인":"전체 건너뛰기",onlyWarnings?gold:Skin.A02.C("on"),s.C("button"),onlyWarnings);
    string title=Notice!=""?Notice:missing?"미등록 과제  ·  잠금 해제 확인 후 목록 업데이트":warn?"완료 알림  ·  기록 확인 필요":"완료 알림  ·  "+Pending.Count+"건";
    LabelAt(g,title,font,new Rectangle(r.X+pad,r.Y,Math.Max(1,right-r.X-pad),unit),warn||Notice!=""?gold:mint,false);
    int y=r.Y+unit;
-   foreach(var e in Pending.Skip(page*per).Take(per)){
+   var rows=Pending.Skip(page*per).Take(per).ToList();
+   bool grouped=rows.Any(e=>!e.Warning&&!e.Unknown&&!String.IsNullOrEmpty(e.Bundle));
+   foreach(var e in rows){
     var box=new Rectangle(r.X+3,y,r.Width-6,unit);
     if(interactive)buttons[box]="+"+e.Key;
-    bg.Color=PanelFill(e.Warning?Color.FromArgb(82,52,27):e.Chosen?Color.FromArgb(16,73,69):dark);g.FillRectangle(bg,box);
-    string state=e.Warning?"⚠ 확인":(e.Chosen?"☑ ":"☐ ")+(e.Unknown?"등록":"완료");
-    LabelAt(g,state,font,new Rectangle(r.X+pad,y,unit*3,unit),e.Warning?gold:mint,false);
-    string label=e.Unknown?e.Name+"    "+e.Detail:e.Warning?e.Detail+"  ·  "+e.Name:e.Name+"    "+e.Detail;
-    LabelAt(g,label,font,new Rectangle(r.X+pad+unit*3,y,Math.Max(1,r.Width-2*pad-unit*3),unit),Color.White,false);
+    bg.Color=s.Fill(s.C(e.Warning?"alert":e.Chosen?"selected":"bg"));
+    g.FillRectangle(bg,r.X,y,r.Width,y+unit==r.Bottom-4?unit+4:unit);
+    Rule(g,r.Left+2,y,r.Right-3,y);
+    int side=(int)Math.Round(font.Size*1.12f),left=box.Left+pad;
+    var icon=new Rectangle(left,y+(unit-side)/2,side,side);
+    var state=g.Save();g.SmoothingMode=SmoothingMode.AntiAlias;
+    if(e.Warning){
+     using(var pen=new Pen(gold,Math.Max(1f,unit/22f))){
+      pen.LineJoin=LineJoin.Round;
+      int cx=icon.Left+side/2;
+      g.DrawPolygon(pen,new[]{new Point(cx,icon.Top),new Point(icon.Right,icon.Bottom),new Point(icon.Left,icon.Bottom)});
+      g.DrawLine(pen,cx,icon.Top+side*.37f,cx,icon.Top+side*.65f);
+      g.DrawLine(pen,cx,icon.Top+side*.76f,cx,icon.Top+side*.86f);
+     }
+    }else OverlayLayer.CheckMark(g,icon,e.Chosen?mint:s.C("text"),false,e.Chosen);
+    g.Restore(state);
+    int start=box.Left+unit*4;
+    LabelAt(g,e.Warning?"확인":e.Unknown?"등록":"완료",font,new Rectangle(icon.Right,y,start-icon.Right,unit),e.Warning?gold:mint,true);
+    int available=box.Right-start;
+    int middle=start+available*(grouped?31:40)/100;
+    int last=start+available*66/100;
+    Action<int,int,string,Color> field=(x,end,value,color)=>{
+     Rule(g,x,y+unit/5,x,y+unit*4/5);
+     LabelAt(g,value??"",font,new Rectangle(x+unit/3,y,Math.Max(1,end-x-unit*2/3),unit),color,false);
+    };
+    field(start,middle,e.Name,s.C("text"));
+    bool showGroup=grouped&&!e.Unknown&&!e.Warning;
+    if(showGroup)field(middle,last,e.Bundle,Skin.A01.C("subdued"));
+    field(showGroup?last:middle,box.Right,e.Detail,e.Warning?gold:s.C("text"));
     y+=unit;
    }
+   FrameTask(g,r,warn?gold:Skin.A01.C("edge"));
   }
  }
 }
+

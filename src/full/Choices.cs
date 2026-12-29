@@ -15,12 +15,23 @@ sealed class ChoiceScene {
  public bool NewEvent;
  public string Sequence{get{return String.Join("|",Names.Select(Recognizer.Key));}}
  public string[] Names,Effects;
+ // Use the recognized label for display, but keep historical keys for storage.
+ public string[] ScreenNames;
+ public string Label(int index){return (ScreenNames??Names)[index];}
  public string Key {get{return Chaos+"\t"+Room+"\t"+
   String.Join("|",Names.Select(Recognizer.Key).OrderBy(v=>v,StringComparer.Ordinal));}}
  // A stray card edge is often read as an opening bracket. It is not a roll.
  public static string CleanTitle(string title){
   if(String.IsNullOrEmpty(title))return title;
+  // OCR can read the card edge as a vertical stroke. These marks are
+  // already ignored by Recognizer.Key, so saved attempts retain their keys.
+  title=title.TrimStart(' ','Ⅰ','ⅰ','|','｜','│','┃');
   return title.Contains("]")?title:title.TrimStart(' ','[');
+ }
+ // Only normalize new OCR input. An ASCII I can be part of a legacy attempt key.
+ static string ReadTitle(string title){
+  title=CleanTitle(title.TrimStart(' ', ',', '!', (char)39));
+  return System.Text.RegularExpressions.Regex.Replace(title,@"^[Il]\s*(?=[가-힣])","");
  }
  public bool Dice(int i){
   string effect=Recognizer.Key(Effects[i]);
@@ -32,14 +43,16 @@ sealed class ChoiceScene {
  }
  public static ChoiceScene From(string chaos,string room,List<Line> lines,Size size,string[] names,string[] effects){
   if(chaos==""||room==""||names==null||names.Length<2||names.Length>3||effects==null||effects.Length!=names.Length||
-     names.Any(x=>Recognizer.Key(x).Length<2)||names.Select(Recognizer.Key).Distinct().Count()!=names.Length)return null;
+     names.Any(String.IsNullOrWhiteSpace))return null;
+  names=names.Select(ReadTitle).ToArray();
+  if(names.Any(x=>Recognizer.Key(x).Length<2)||names.Select(Recognizer.Key).Distinct().Count()!=names.Length)return null;
   var body=lines.Where(l=>l.Box.Top>=size.Height*.17&&l.Box.Top<size.Height*.29&&l.Box.Left>=size.Width*.23&&l.Box.Left<size.Width*.82&&Recognizer.Key(l.Text).Length>=4).ToList();
   if(body.Count==0)body=lines.Where(l=>l.Box.Top>=size.Height*.29&&l.Box.Top<size.Height*.72&&l.Box.Left>=size.Width*.035&&l.Box.Left<size.Width*.395&&Recognizer.Key(l.Text).Length>=6).ToList();
   var parts=new List<Line>();
   foreach(var l in body.OrderBy(a=>a.Box.Top))if(!parts.Any(a=>Math.Abs(a.Box.Top-l.Box.Top)<size.Height*.014))parts.Add(l);
   string story=String.Join(" ",parts.Select(l=>l.Text.Trim()));
   if(Recognizer.Key(story).Length<6)story="";
-  return new ChoiceScene{Chaos=chaos,Room=room,Story=story,Names=names.Select(CleanTitle).ToArray(),Effects=effects};
+  return new ChoiceScene{Chaos=chaos,Room=room,Story=story,Names=names,Effects=effects};
  }
  public XElement Xml(){
   if(Id=="")Id=Guid.NewGuid().ToString("N");
@@ -112,18 +125,31 @@ sealed partial class ChoiceLog {
   var matches=Events.Where(e=>ChoiceScene.Parse(e).Key==scene.Key).Take(2).ToList();
   return matches.Count==1?matches[0]:null;
  }
- void Change(Action action){
+ void Change(Action action,Action commitTasks=null){
   if(Error!="")throw new InvalidDataException(Error);
   if((File.Exists(path)?File.ReadAllText(path):null)!=original)throw new IOException("선택지 기록이 외부에서 바뀌었습니다. 프로그램을 다시 열어 주세요.");
   var old=new XElement(root);
   try{
    index=null;action();AttachKeys();string next=root.ToString();
    if(next.Length>31000000)throw new IOException("선택지 기록이 너무 큽니다.");
-   Guide.Write(path,next);original=next;
+   Guide.Write(path,next);
+   // Only combined reviews have a second file to commit. If that write
+   // fails, undo this batch without overwriting intervening external edits.
+   if(commitTasks!=null){
+    try{commitTasks();}
+    catch{
+     try{
+      if(original==null||File.ReadAllText(path)!=next)throw new IOException();
+      Guide.Write(path,original);
+     }catch{
+      Error="선택지 기록 복원 실패 · 재실행 후 기록을 확인하세요.";
+      throw new IOException(Error);
+     }
+     throw;
+    }
+   }
+   original=next;
   }catch{root=old;index=null;throw;}
- }
- public void Remember(ChoiceScene scene){
-  if(Find(scene)==null)Change(()=>root.Add(scene.Xml()));
  }
  public static int SafeResult(int dice,int result){
   if(dice<0||dice>3||result<0||result>2)throw new InvalidDataException();
@@ -140,16 +166,15 @@ sealed partial class ChoiceLog {
    new XAttribute("dice",dice),new XAttribute("result",result));
   Change(()=>{if(ev.Parent==null)root.Add(ev);ev.Add(trial);});
  }
- public void Review(ChoiceScene scene,int i,int dice,Dictionary<string,int> results){
-  if(i<0||i>=scene.Names.Length||results.Count==0)return;
+ public void Review(ChoiceScene scene,int i,int dice,Dictionary<string,int> results,Action commitTasks=null){
+  if(i<0||i>=scene.Names.Length||results.Count==0)throw new InvalidDataException("선택지와 과제를 다시 확인하세요.");
   var ev=Find(scene);if(ev==null||ChoiceScene.Parse(ev).Key!=scene.Key)throw new IOException("이벤트가 변경되었습니다. 다시 확인하세요.");
   Change(()=>{
-   if(ev.Parent==null)root.Add(ev);
    string batch=Guid.NewGuid().ToString("N");
    foreach(var item in results)ev.Add(new XElement("try",new XAttribute("batch",batch),new XAttribute("time",DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")),
     new XAttribute("goal",item.Key),new XAttribute("key",Recognizer.Key(scene.Names[i])),new XAttribute("slot",i+1),
     new XAttribute("dice",dice),new XAttribute("result",SafeResult(dice,item.Value))));
-  });
+  },commitTasks);
  }
  public int Attempts(XElement ev,string title){
   var rows=ev.Elements("try").Where(t=>(string)t.Attribute("key")==Recognizer.Key(title));
@@ -223,51 +248,48 @@ partial class TaskPanel {
    Visit.Roll=ChoiceLog.NextDice(Visit.Roll);
    return;
   }
-  if(id=="win"&&Prompt){
-   Visit.Paths[goal]=new[]{i,Visit.Roll};
-   Visit.Ask=true;Visit.Touched.Add(goal);Visit.Suggested.Remove(goal);Selected.Add(goal);
-   Visit.Picking=-1;page=Math.Max(0,Rows().FindIndex(x=>x.Name==goal))/per;return;
-  }
   if(id!="miss"&&id!="defer"&&id!="win")return;
   if(id=="miss"&&Visit.Roll==2){message="실패 시 재시도";return;}
   try{
    Log.Record(s,goal,i,Visit.Roll,id=="win"?2:id=="miss"?1:0);
-   if(Visit.Paths.Remove(goal))Selected.Remove(goal);
    Visit.Picking=-1;
   }catch(Exception){message="기록 실패 · 파일 확인";return;}
  }
  void DrawMenu(Graphics g,Rectangle r,Font font){
   if(Reviewing){DrawReview(g,r,font);return;}
   var s=Visit.Scene;string goal=TargetGoal;
-  var gold=Color.FromArgb(255,215,120);var gray=Color.FromArgb(195,216,233);
-  var mint=Color.FromArgb(103,255,213);var red=Color.FromArgb(255,151,144);
-  var back=Color.FromArgb(30,67,87);
+  var gold=Skin.A04.C("wait");var gray=Skin.A04.C("text");
+  var mint=Skin.A04.C("done");var red=Skin.A04.C("no");
+  var back=Skin.A04.C("bg");
   int left=r.Left+5,right=r.Right-5;
-  Action<string,string,int,Color> box=(id,label,width,color)=>{
-   var rect=new Rectangle(left,r.Bottom-unit-2,width-3,unit-3);
-   using(var fill=new SolidBrush(id==""?Color.FromArgb(18,40,57):back))g.FillRectangle(fill,rect);
-   if(id!="")buttons[rect]="menu:"+id;
-   LabelAt(g,label,font,rect,color,true);left+=width;
+  Action<string,string,int,Color,bool> box=(id,label,width,color,locked)=>{
+   var rect=new Rectangle(left,r.Bottom-unit-3,width-Skin.A04.I("gap"),unit-Skin.A04.I("gap"));
+   using(var fill=new SolidBrush(locked?Skin.A03.Fill(Skin.A04.C("idle"),"lockedTransparency"):Skin.A04.Fill(id==""?Skin.A04.C("idle"):back)))OverlayInk.Fill(g,fill,rect);
+   if(id!=""){
+    using(var edge=new Pen(Skin.A03.C("edge")))g.DrawRectangle(edge,rect.X,rect.Y,rect.Width-1,rect.Height-1);
+    buttons[rect]="menu:"+id;
+   }
+   if(locked)LockedLabel(g,rect,font,label);else LabelAt(g,label,font,rect,color,true);
+   left+=width;
   };
   int n=Visit.Picking;
   if(n<0){
    var labels=Log.Labels(s,goal);
    bool multiple=Targets.Length>1;
    int first=(right-left)*(multiple?27:22)/100;
-   box(multiple?"goal":"",(multiple?"목표 변경 › ":"목표  ")+goal,first,mint);
+   box(multiple?"goal":"",(multiple?"목표 변경 › ":"목표  ")+goal,first,mint,false);
    for(int j=0;j<s.Names.Length;j++){
-    var label=labels[j];int[] path;
-    if(Visit.Paths.TryGetValue(goal,out path)&&path[0]==j)label="달성 저장 대기";
+    var label=labels[j];
     Color color=label=="해당 없음"?red:label=="유일 후보"?gold:label.StartsWith("달성")?mint:gray;
-    box("opt"+j,(j+1)+"번 "+label+" · "+s.Names[j],(right-left)/(s.Names.Length-j),color);
+    box("opt"+j,(j+1)+"번 "+label+" · "+s.Label(j),(right-left)/(s.Names.Length-j),color,false);
    }
   }else{
    int w=right-left;bool blocked=Visit.Roll==2;
-   box("cancel",message!=""?message:"‹ "+(n+1)+"번 · "+goal,w*30/100,gray);
-   box("roll","주사위 "+ChoiceLog.DiceLabels[Visit.Roll]+" ›",w*23/100,gold);
-   box(blocked?"":"miss",blocked?"제외 불가":"해당 없음",w*17/100,blocked?gray:red);
-   box("win",Prompt?"달성 체크":"경로 기록",w*17/100,mint);
-   box("defer","보류",right-left,gray);
+   box("cancel",message!=""?message:"‹ "+(n+1)+"번 · "+goal,w*30/100,gray,false);
+   box("roll","주사위 "+ChoiceLog.DiceLabels[Visit.Roll]+" ›",w*23/100,gold,false);
+   box(blocked?"":"miss",blocked?"제외 불가":"해당 없음",w*17/100,blocked?gray:red,blocked);
+   box("win","경로 기록",w*17/100,mint,false);
+   box("defer","보류",right-left,gray,false);
   }
  }
 }
@@ -282,16 +304,19 @@ partial class Guide {
  }
  void CaptureMenu(string region,string scope,List<Line> text,Size size){
   Visit visit=hold.Checked?inbox.Current:panel.Visit;
-  if(visit==null||visit.Closed&&(!hold.Checked||visit.Scene==null)||visit.Name==""||visit.AtMap||visit.Picking>=0||visit.Paths.Count>0||choiceTitles==null)return;
+  if(visit==null||visit.Closed&&(!hold.Checked||visit.Scene==null)||visit.Name==""||visit.AtMap||visit.Picking>=0||choiceTitles==null)return;
   string chaosName=hold.Checked?visit.Scope:panel.Chaos;
   if(region!=""&&(region!=visit.Name||scope!=chaosName))return;
   var scan=visit.Scan;
   var raw=ChoiceScene.From(chaosName,visit.Name,text,size,choiceTitles,choiceKeys);
-  if(!scan.Accept(raw))return;
-  if(visit.Scene!=null&&scan.Stable==raw.Sequence)return;
+  if(!MenuScan.Readable(raw)){scan.Reject();return;}
   try{
+   // Vote on the saved titles, in screen order. OCR spelling variations
+   // must not turn a settled selection into a different event.
    var scene=choiceLog.Resolve(raw);
-   if(scene==null){scan.Reject();return;}
+   if(scene==null){scan.Changed=true;scan.Reject();return;}
+   if(!scan.Accept(scene))return;
+   if(visit.Scene!=null&&scan.Stable==scene.Sequence&&visit.Scene.Id==scene.Id)return;
    scan.Failures=0;
    if(visit.Scene!=null&&visit.Scene.Id==scene.Id){
     if(!visit.Review.Manual){
@@ -299,18 +324,18 @@ partial class Guide {
      if(visit.Scene.Sequence!=scene.Sequence)visit.Review=new ChoiceReview();
      visit.Scene=scene;
     }
-    scan.Stable=raw.Sequence;return;
+    scan.Confirm(scene.Sequence);return;
    }
    choiceLog.Arrive(scene);
    if(visit.Scene!=null){
     if(hold.Checked){
      visit=inbox.Advance();BindHead();
     }else{
-     visit.Touched.Clear();visit.Suggested.Clear();visit.OpenedManually=visit.Ask=false;visit.ClearMenu();panel.ResetView();
+     visit.Touched.Clear();visit.ClearSuggestions();visit.OpenedManually=visit.Ask=false;visit.ClearMenu();panel.ResetView();
     }
    }
    visit.Scene=scene;visit.Picking=-1;visit.Review=new ChoiceReview();
-   visit.Scan.Stable=visit.Scan.Candidate=raw.Sequence;visit.Scan.Hits=3;visit.Scan.Unsure=false;
+   visit.Scan.Confirm(scene.Sequence);
   }catch(Exception){choiceLog.Error="선택지 기록 저장 실패 · 시즌 폴더를 확인하세요.";panel.Notice=choiceLog.Error;}
  }
  void ShowChoices(){
@@ -392,7 +417,7 @@ partial class Guide {
 
 // Recognition only prepares the current visit. No outcomes are written on transition.
 sealed class ChoiceReview {
- public bool Left,Manual,Paused,Continued;
+ public bool Left,Manual,Paused,Continued,ChoosingAgain;
  public bool Ready{get{return Left||Continued;}}
  public int Index=-1,Dice;
  public DateTime Stamp;
@@ -404,7 +429,7 @@ sealed class ChoiceReview {
   if(Index!=index)Set(scene,index,false);
  }
  public void Set(ChoiceScene scene,int index,bool manual){
-  Manual=manual;Index=index;Dice=index>=0&&scene.Dice(index)?3:0;
+  ChoosingAgain=false;Manual=manual;Index=index;Dice=index>=0&&scene.Dice(index)?3:0;
   Miss.Clear();
  }
  public void Invalidate(){
@@ -414,22 +439,30 @@ sealed class ChoiceReview {
 partial class TaskPanel {
  public bool AutoNotice;
  public bool Reviewing{get{return WithMenu&&Prompt;}}
- public bool HasPick{get{return Reviewing&&Visit.Review.Index>=0&&(!Visit.Scan.Unsure||Visit.Review.Manual);}}
+ public bool ChoosingAgain{get{return Reviewing&&Visit.Review.ChoosingAgain;}}
+ public bool NeedsChoiceCheck{
+  get{
+   var d=Visit.Review;var scan=Visit.Scan;
+   // Only carry a confirmed slot past a transient OCR dropout at the end.
+   return scan.Unsure&&!((d.Ready||Visit.Suggested.Count>0)&&d.Index>=0&&scan.Stable!=""&&!scan.Changed);
+  }
+ }
+ public bool HasPick{get{return Reviewing&&Visit.Review.Index>=0&&(!NeedsChoiceCheck||Visit.Review.Manual);}}
  public bool Excluded(string goal){
   var d=Visit.Review;
   if(!HasPick||Selected.Contains(goal)||d.Dice==2)return false;
   if(Visit.Touched.Contains(goal))return d.Miss.Contains(goal);
-  return d.Dice!=3&&d.Ready&&AutoNotice&&!Visit.Scan.Unsure&&!Visit.Suggested.Contains(goal)&&!Log.Labels(Visit.Scene,goal).Contains("충돌 확인");
+  return d.Dice!=3&&d.Ready&&AutoNotice&&!NeedsChoiceCheck&&!Visit.Suggested.Contains(goal)&&!Log.Labels(Visit.Scene,goal).Contains("충돌 확인");
  }
  public bool Awaiting(string name){
-  return HasPick&&AutoNotice&&!Visit.Review.Ready&&Visit.Review.Dice<2&&!Visit.Scan.Unsure&&
+  return HasPick&&AutoNotice&&!Visit.Review.Ready&&Visit.Review.Dice<2&&!NeedsChoiceCheck&&
     !Selected.Contains(name)&&!Visit.Touched.Contains(name)&&!Log.Labels(Visit.Scene,name).Contains("충돌 확인");
  }
  public void Decide(string name,int value){
   if(!Reviewing||!Asking||!Targets.Contains(name))return;
   var d=Visit.Review;
   if(value==1&&(!HasPick||d.Dice==2))return;
-  Visit.Touched.Add(name);Visit.Suggested.Remove(name);
+  Visit.OverrideSuggestion(name);
   if(value==2)Selected.Add(name);else Selected.Remove(name);
   if(value==1)d.Miss.Add(name);else d.Miss.Remove(name);
  }
@@ -439,7 +472,13 @@ partial class TaskPanel {
   if(id.StartsWith("opt")&&Int32.TryParse(id.Substring(3),out i)&&i>=0&&i<Visit.Scene.Names.Length){
    d.Set(Visit.Scene,i,true);Visit.Scan.Unsure=false;Visit.Ask=true;ApplySuggestions();return;
   }
-  if(id=="cancel"){d.Set(Visit.Scene,-1,true);return;}
+  if(id=="back"&&Asking){
+   // A pending save belongs to the previous draft, even if the same slot is picked again.
+   Visit.Review=new ChoiceReview{ChoosingAgain=true,Manual=true,Paused=true,Left=d.Left,Continued=d.Continued};
+   Visit.Touched.Clear();
+   ResetView(); // Reapply real completion notices from Visit.Suggested on the new pick.
+   return;
+  }
   if(id=="roll"&&HasPick){
    d.Dice=ChoiceLog.NextDice(d.Dice);
    if(d.Dice==2)d.Miss.Clear();
@@ -449,48 +488,64 @@ partial class TaskPanel {
   if(id.StartsWith("no:"))Decide(id.Substring(3),1);
   if(id.StartsWith("wait:"))Decide(id.Substring(5),0);
  }
- void ReviewButton(Graphics g,Rectangle r,Font font,string label,string id,Color color,bool lit){
-  r.Inflate(-2,-2);
-  using(var bg=new SolidBrush(lit?color:Color.FromArgb(29,54,75)))g.FillRectangle(bg,r);
-  LabelAt(g,label,font,r,lit?Color.FromArgb(8,26,40):color,true);
-  if(id!="")buttons[r]="menu:"+id;
+ void ReviewButton(Graphics g,Rectangle r,Font font,string label,string id,Color color,bool lit,bool choice=false){
+  var s=Skin.A03;
+  r.Inflate(-s.I("gap"),-s.I("gap"));
+  bool locked=id=="";
+  using(var bg=new SolidBrush(locked?s.Fill(s.C("locked"),"lockedTransparency"):s.Fill(lit?color:s.C("bg"))))OverlayInk.Fill(g,bg,r);
+  if(!lit||locked)using(var edge=new Pen(locked?Color.FromArgb(100,s.C("muted")):color))
+   g.DrawRectangle(edge,r.X,r.Y,r.Width-1,r.Height-1);
+  if(locked){LockedLabel(g,r,font,label);return;}
+  LabelAt(g,label,font,r,lit?s.C("active"):choice?Skin.A01.C("text"):color,true);
+  buttons[r]="menu:"+id;
  }
  int ReviewRow(Graphics g,Rectangle r,Font font,string name){
   var d=Visit.Review;
-  var gray=Color.FromArgb(212,229,241);var red=Color.FromArgb(255,163,154);
-  var gold=Color.FromArgb(255,218,122);var mint=Color.FromArgb(100,248,205);
+  var gray=Skin.A04.C("text");var red=Skin.A03.C("no");
+  var gold=Skin.A03.C("wait");var mint=Skin.A03.C("done");
   int width=Math.Min(r.Width*42/100,unit*11),x=r.Right-width;
   if(!Asking){
    var labels=Log.Labels(Visit.Scene,name);
-   int step=width/labels.Length;
+   // History is a readout. Only the separate choice row accepts input.
+   int step=width/Math.Max(1,labels.Length);
    for(int i=0;i<labels.Length;i++){
     string s=labels[i];Color color=s=="해당 없음"?red:s=="유일 후보"?gold:s=="달성 경로"?mint:gray;
     string shortText=s=="해당 없음"?"제외":s=="유일 후보"?"후보":s=="실패·재시도"?"재시도":s=="달성 경로"?"달성":s;
-    ReviewButton(g,new Rectangle(x+i*step,r.Top,step,unit),font,(i+1)+" "+shortText,"",color,s=="유일 후보");
+    int left=x+i*step;
+    if(i>0)Rule(g,left,r.Top+unit/4,left,r.Bottom-unit/4);
+    LabelAt(g,(i+1)+" "+shortText,font,new Rectangle(left+1,r.Top,step-2,unit),color,true);
    }
   }else{
    bool yes=Selected.Contains(name),no=Excluded(name),allow=HasPick&&d.Dice!=2;
    int w=width*30/100;
    ReviewButton(g,new Rectangle(x,r.Top,w,unit),font,"완료","yes:"+name,mint,yes);
-   ReviewButton(g,new Rectangle(x+w,r.Top,width-2*w,unit),font,"해당 없음",allow?"no:"+name:"",allow?red:Color.FromArgb(131,151,162),no);
+   ReviewButton(g,new Rectangle(x+w,r.Top,width-2*w,unit),font,"해당 없음",allow?"no:"+name:"",allow?red:Skin.A03.C("muted"),no);
    ReviewButton(g,new Rectangle(x+width-w,r.Top,w,unit),font,"보류","wait:"+name,gold,!yes&&!no&&!Awaiting(name));
   }
   return width+3;
  }
  void DrawReview(Graphics g,Rectangle r,Font font){
   var d=Visit.Review;var s=Visit.Scene;
-  var gray=Color.FromArgb(212,229,241);var gold=Color.FromArgb(255,218,122);
-  int y=r.Bottom-unit-2,x=r.Left+6,w=r.Width-12;
+  var gray=Skin.A03.C("edge");var gold=Skin.A03.C("wait");
+  int inset=Math.Max(6,unit/5);
+  int y=r.Bottom-unit-4,x=r.Left+inset,w=r.Width-2*inset;
   if(!Asking||!HasPick){
+   if(Asking){
+    // Keep Back in the same corner when the number still needs confirmation.
+    int back=Math.Min(w*23/100,unit*6);
+    ReviewButton(g,new Rectangle(x+w-back,y,back,unit),font,"‹ 뒤로 가기","back",gray,false,true);
+    w-=back;
+   }
    int n=s.Names.Length;
    for(int j=0;j<n;j++)ReviewButton(g,new Rectangle(x+j*w/n,y,w/n,unit),font,
-    (j+1)+"번  "+s.Names[j],"opt"+j,j==d.Index?gold:gray,j==d.Index);
+    (j+1)+"번  "+s.Label(j),"opt"+j,j==d.Index?gold:gray,j==d.Index,true);
    return;
   }
   int sub=w*23/100;
-  ReviewButton(g,new Rectangle(x,y,w-sub*2,unit),font,(d.Manual?"선택 ":"자동 ")+(d.Index+1)+"번  ·  "+s.Names[d.Index],"",gold,false);
-  ReviewButton(g,new Rectangle(x+w-sub*2,y,sub,unit),font,"주사위 "+ChoiceLog.DiceLabels[d.Dice]+" ›","roll",gray,false);
-  ReviewButton(g,new Rectangle(x+w-sub,y,sub,unit),font,"번호 수정","cancel",gray,false);
+  LabelAt(g,(d.Manual?"선택 ":"자동 ")+(d.Index+1)+"번  ·  "+s.Label(d.Index),font,
+   new Rectangle(x+unit/3,y,Math.Max(1,w-sub*2-unit/2),unit),Skin.A01.C("text"),false);
+  ReviewButton(g,new Rectangle(x+w-sub*2,y,sub,unit),font,"주사위 "+ChoiceLog.DiceLabels[d.Dice]+" ›","roll",gray,false,true);
+  ReviewButton(g,new Rectangle(x+w-sub,y,sub,unit),font,"‹ 뒤로 가기","back",gray,false,true);
  }
 }
 
@@ -500,17 +555,28 @@ sealed class MenuScan {
  public int Hits,Failures;
  public bool Unsure;
  public string Stable="";
- public void Reject(){Candidate="";Hits=0;Unsure=true;Failures=Math.Min(8,Failures+1);}
+ // A fading card is not a different menu. A competing set or order of
+ // titles must be resolved before any automatic negative can be recorded.
+ public bool Changed;
+ public void Confirm(string sig){first=null;Stable=Candidate=sig;Hits=3;Failures=0;Unsure=Changed=false;}
+ ChoiceScene first;
+ public void Reject(){first=null;Candidate="";Hits=0;Unsure=true;Failures=Math.Min(8,Failures+1);}
  public void Moving(){
   if(Stable==""||Unsure||++Failures>=3)Reject();
  }
+ public static bool Readable(ChoiceScene read){
+  return !(read==null||read.Names.Any(n=>n.Length>96||System.Text.RegularExpressions.Regex.IsMatch(Recognizer.Key(n),@"^(시무작위|주사위굴림|성공시|실패시|크레딧\d|체력\d|획득아군|무작위카드\d)")));
+ }
  public bool Accept(ChoiceScene read){
-  if(read==null||read.Names.Any(n=>n.Length>96||System.Text.RegularExpressions.Regex.IsMatch(Recognizer.Key(n),@"^(시무작위|주사위굴림|성공시|실패시|크레딧\d|체력\d|획득아군|무작위카드\d)"))){
-   Reject();return false;
-  }
+  if(!Readable(read)){Reject();return false;}
   string sig=read.Sequence;
-  if(Stable==sig){Candidate=sig;Hits=3;Failures=0;Unsure=false;return true;}
-  if(Candidate!=sig){if(Hits>0)Failures=Math.Min(8,Failures+1);Candidate=sig;Hits=0;}
+  // Before a new event is stored, compare every read with the first,
+  // never with the previous approximation. This prevents cumulative drift.
+  if(read.Id==""&&first!=null&&Candidate==first.Sequence&&first.Names.Length==read.Names.Length&&
+     sig!=Candidate&&ChoiceLog.SameNewMenu(first,read))sig=Candidate;
+  if(Stable==sig){Confirm(sig);return true;}
+  if(Stable!="")Changed=true;
+  if(Candidate!=sig){if(Hits>0)Failures=Math.Min(8,Failures+1);Candidate=sig;first=read.Id==""?read:null;Hits=0;}
   Hits=Math.Min(3,Hits+1);
   Unsure=Hits<3;
   return !Unsure;
@@ -518,11 +584,10 @@ sealed class MenuScan {
 }
 sealed partial class ChoiceLog {
  static readonly int[][] permutations={new[]{0,1},new[]{1,0},new[]{0,1,2},new[]{0,2,1},new[]{1,0,2},new[]{1,2,0},new[]{2,0,1},new[]{2,1,0}};
- static double Similarity(string a,string b){
+ static int Distance(string a,string b){
   a=Recognizer.Key(a);b=Recognizer.Key(b);
-  if(a.Length==0||b.Length==0)return 0;
-  if(a==b)return 1;
-  if(Math.Max(a.Length,b.Length)>512)return 0;
+  if(a.Length==0||b.Length==0||Math.Max(a.Length,b.Length)>512)return Int32.MaxValue;
+  if(a==b)return 0;
   int[] row=Enumerable.Range(0,b.Length+1).ToArray();
   for(int i=1;i<=a.Length;i++){
    int diag=row[0];row[0]=i;
@@ -530,7 +595,63 @@ sealed partial class ChoiceLog {
     int last=row[j];row[j]=Math.Min(1+Math.Min(row[j-1],last),diag+(a[i-1]==b[j-1]?0:1));diag=last;
    }
   }
-  return 1.0-(double)row[b.Length]/Math.Max(a.Length,b.Length);
+  return row[b.Length];
+ }
+ static double Similarity(string a,string b){
+  int distance=Distance(a,b);
+  if(distance==Int32.MaxValue)return 0;
+  return 1.0-(double)distance/Math.Max(Recognizer.Key(a).Length,Recognizer.Key(b).Length);
+ }
+ // Two edits total, not two edits per option. Short lookalike titles
+ // and uncertain assignments must not inherit another option's history.
+ static bool NearTitles(ChoiceScene a,ChoiceScene b,int[] map,double[] scores){
+  int edits=0;
+  for(int i=0;i<map.Length;i++){
+   if(scores[i]==1)continue;
+   int j=map[i];
+   if(scores[i]<.70||b.Names.Where((n,k)=>k!=j).Any(n=>Similarity(a.Names[i],n)>=scores[i])||
+      a.Names.Where((n,k)=>k!=i).Any(n=>Similarity(b.Names[j],n)>=scores[i]))return false;
+   int change=Distance(a.Names[i],b.Names[j]);
+   if(change>2-edits)return false;
+   edits+=change;
+  }
+  return edits>0&&Similarity(a.Story,b.Story)>=.90;
+ }
+ // Recover one damaged caption only when the story and distinct effects agree.
+ // Map by effect, never by slot. A contradictory title or incomplete evidence
+ // leaves the menu unresolved instead of writing a duplicate event.
+ static int[] EffectMap(ChoiceScene a,ChoiceScene b,ref bool uncertain){
+  if(a.Effects==null||b.Effects==null||a.Effects.Length!=a.Names.Length||b.Effects.Length!=b.Names.Length)return null;
+  bool missing=Recognizer.Key(a.Story??"").Length<12||Recognizer.Key(b.Story??"").Length<12;
+  if(!missing&&Similarity(a.Story,b.Story)<.94)return null;
+  var read=a.Effects.Select(v=>Recognizer.Key(v??"")).ToArray();
+  var saved=b.Effects.Select(v=>Recognizer.Key(v??"")).ToArray();
+  int[] map=read.Select(v=>v.Length<4?-1:Array.IndexOf(saved,v)).ToArray();
+  int n=map.Length;
+  if(map.Count(j=>j>=0)<n-1)return null;
+  if(missing||map.Contains(-1)||map.Distinct().Count()!=n){
+   if(a.Names.Count(x=>b.Names.Any(y=>Similarity(x,y)>=.70))>=n-1)uncertain=true;
+   return null;
+  }
+  int damaged=0;
+  for(int i=0;i<n;i++){
+   int j=map[i];double score=Similarity(a.Names[i],b.Names[j]);
+   if(score<.25||b.Names.Where((v,k)=>k!=j).Any(v=>Similarity(a.Names[i],v)>=Math.Max(.70,score))||
+      a.Names.Where((v,k)=>k!=i).Any(v=>Similarity(b.Names[j],v)>=Math.Max(.70,score))){
+    uncertain=true;return null;
+   }
+   if(score<.70||Distance(a.Names[i],b.Names[j])>2)damaged++;
+  }
+  if(damaged>1){uncertain=true;return null;}
+  return map;
+ }
+ public static bool SameNewMenu(ChoiceScene a,ChoiceScene b){
+  if(a.Chaos!=b.Chaos||a.Room!=b.Room||a.Names.Length!=b.Names.Length)return false;
+  double[] scores;var map=MapTitles(a.Names,b.Names,out scores);
+  if(!NearTitles(a,b,map,scores)){
+   bool uncertain=false;map=EffectMap(a,b,ref uncertain);
+  }
+  return map!=null&&!map.Where((j,i)=>i!=j).Any();
  }
  public static int[] MapTitles(string[] read,string[] saved,out double[] scores){
   double[,] table=new double[read.Length,saved.Length];
@@ -553,19 +674,15 @@ sealed partial class ChoiceLog {
    if(s.Names.Length!=input.Names.Length)continue;
    double[] scores;var map=MapTitles(input.Names,s.Names,out scores);
    bool exact=scores.All(n=>n==1);
-   if(!exact){
-    if(scores.Count(n=>n==1)<scores.Length-1)continue;
-    double body=Similarity(input.Story,s.Story);
-    if(scores.Min()<.75||body<.90){
-     if(scores.Min()>=.75||scores.Min()>=.45&&body>=.90)uncertain=true;
-     continue;
-    }
-    if(map.Where((j,i)=>scores[i]<1&&s.Names.Where((n,k)=>k!=j).Any(n=>Similarity(input.Names[i],n)>=scores[i])).Any()){
-     uncertain=true;continue;
-    }
+   if(!exact&&!NearTitles(input,s,map,scores))map=EffectMap(input,s,ref uncertain);
+   if(map==null){
+    // Similar text without corroborating story or a unique mapping:
+    // don't fork a duplicate or attach results to the wrong event.
+    if(scores.Min()>=.70||scores.Count(n=>n==1)>=scores.Length-1&&scores.Min()>=.45&&Similarity(input.Story,s.Story)>=.90)uncertain=true;
+    continue;
    }
    var resolved=new ChoiceScene{Id=s.Id,Chaos=s.Chaos,Room=s.Room,Story=s.Story,Alias=s.Alias,
-    Names=map.Select(j=>s.Names[j]).ToArray(),Effects=input.Effects.ToArray()};
+    Names=map.Select(j=>s.Names[j]).ToArray(),ScreenNames=map.Select((j,i)=>Similarity(input.Names[i],s.Names[j])<.70?s.Names[j]:input.Names[i]).ToArray(),Effects=input.Effects.ToArray()};
    if(exact)matches.Insert(0,resolved);else matches.Add(resolved);
   }
   var perfect=matches.Where(m=>m.Key==input.Key).ToList();

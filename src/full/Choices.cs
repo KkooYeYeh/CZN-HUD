@@ -420,6 +420,34 @@ sealed class ChoiceReview {
  public bool Left,Manual,Paused,Continued,ChoosingAgain;
  public bool Ready{get{return Left||Continued;}}
  public int Index=-1,Dice;
+ public bool DiceManual{get;private set;}
+ public bool DiceAutomatic{get;private set;}
+ int vote;
+ DateTime lastVote,lastPanel;
+ public int PickRevision{get;private set;}
+ void ResetRoll(){
+  PickRevision++;vote=0;lastVote=lastPanel=DateTime.MinValue;
+  Dice=0;DiceManual=DiceAutomatic=false;
+ }
+ internal bool MonitorRoll{get{return Index>=0&&Dice==3&&!DiceManual&&!Ready&&!ChoosingAgain;}}
+ internal bool RecentPanel(DateTime now){
+  return MonitorRoll&&now>=lastPanel&&(now-lastPanel).TotalSeconds<2;
+ }
+ internal void ReadRoll(int revision,DateTime at,bool panel,int result){
+  if(revision!=PickRevision||!MonitorRoll||at<Stamp||at<=lastVote)return;
+  if(panel)lastPanel=at;
+  if(!RecentPanel(at)||result<1||result>2){vote=0;return;}
+  if(vote==result&&(at-lastVote).TotalMilliseconds<=1300){
+   Dice=result;DiceAutomatic=true;
+   if(Dice==2)Miss.Clear();
+  }
+  vote=result;lastVote=at;
+ }
+ internal void ChooseRoll(int result){
+  if(Index<0||result<1||result>3)return;
+  ResetRoll();Dice=result;Manual=DiceManual=true;
+  if(Dice==2)Miss.Clear();
+ }
  public DateTime Stamp;
  public readonly HashSet<string> Miss=new HashSet<string>();
  public void Sample(ChoiceScene scene,int index,int count,DateTime time){
@@ -429,11 +457,11 @@ sealed class ChoiceReview {
   if(Index!=index)Set(scene,index,false);
  }
  public void Set(ChoiceScene scene,int index,bool manual){
-  ChoosingAgain=false;Manual=manual;Index=index;Dice=index>=0&&scene.Dice(index)?3:0;
+  ResetRoll();ChoosingAgain=false;Manual=manual;Index=index;Dice=index>=0&&scene.Dice(index)?3:0;
   Miss.Clear();
  }
  public void Invalidate(){
-  if(!Ready&&!Manual&&!Paused){Index=-1;Miss.Clear();}
+  if(!Ready&&!Manual&&!Paused){ResetRoll();Index=-1;Miss.Clear();}
  }
 }
 partial class TaskPanel {
@@ -479,10 +507,8 @@ partial class TaskPanel {
    ResetView(); // Reapply real completion notices from Visit.Suggested on the new pick.
    return;
   }
-  if(id=="roll"&&HasPick){
-   d.Dice=ChoiceLog.NextDice(d.Dice);
-   if(d.Dice==2)d.Miss.Clear();
-   d.Manual=true;return;
+  if(HasPick&&Asking&&(id=="success"||id=="failure"||id=="pending")){
+   d.ChooseRoll(id=="success"?1:id=="failure"?2:3);return;
   }
   if(id.StartsWith("yes:"))Decide(id.Substring(4),2);
   if(id.StartsWith("no:"))Decide(id.Substring(3),1);
@@ -490,7 +516,7 @@ partial class TaskPanel {
  }
  void ReviewButton(Graphics g,Rectangle r,Font font,string label,string id,Color color,bool lit,bool choice=false){
   var s=Skin.A03;
-  r.Inflate(-s.I("gap"),-s.I("gap"));
+  r.Inflate(-ReviewGap,-ReviewGap);
   bool locked=id=="";
   using(var bg=new SolidBrush(locked?s.Fill(s.C("locked"),"lockedTransparency"):s.Fill(lit?color:s.C("bg"))))OverlayInk.Fill(g,bg,r);
   if(!lit||locked)using(var edge=new Pen(locked?Color.FromArgb(100,s.C("muted")):color))
@@ -498,6 +524,18 @@ partial class TaskPanel {
   if(locked){LockedLabel(g,r,font,label);return;}
   LabelAt(g,label,font,r,lit?s.C("active"):choice?Skin.A01.C("text"):color,true);
   buttons[r]="menu:"+id;
+ }
+ // The two, three and four button rows share the same outer edges.
+ // Widths include the space on either side of the painted borders.
+ int ReviewInset{get{return Math.Max(5,unit*10/46)-ReviewGap;}}
+ int ReviewGap{get{return Math.Min(unit/10,Skin.A03.I("gap"));}}
+ int ReviewWidth(int width){
+  return Math.Min(width*3/5,(unit*380+23)/46+2*ReviewGap);
+ }
+ Rectangle ReviewBox(Rectangle row,int width,int start,int end){
+  int left=row.Right-ReviewInset-width;
+  int x=left+width*start/384;
+  return new Rectangle(x,row.Top,left+width*end/384-x,unit);
  }
  int ReviewRow(Graphics g,Rectangle r,Font font,string name){
   var d=Visit.Review;
@@ -517,10 +555,11 @@ partial class TaskPanel {
    }
   }else{
    bool yes=Selected.Contains(name),no=Excluded(name),allow=HasPick&&d.Dice!=2;
-   int w=width*30/100;
-   ReviewButton(g,new Rectangle(x,r.Top,w,unit),font,"완료","yes:"+name,mint,yes);
-   ReviewButton(g,new Rectangle(x+w,r.Top,width-2*w,unit),font,"해당 없음",allow?"no:"+name:"",allow?red:Skin.A03.C("muted"),no);
-   ReviewButton(g,new Rectangle(x+width-w,r.Top,w,unit),font,"보류","wait:"+name,gold,!yes&&!no&&!Awaiting(name));
+   r.Inflate(4,0); // The task text row is inset by four pixels on each side.
+   width=ReviewWidth(r.Width);
+   ReviewButton(g,ReviewBox(r,width,0,111),font,"완료","yes:"+name,mint,yes);
+   ReviewButton(g,ReviewBox(r,width,111,273),font,"해당 없음",allow?"no:"+name:"",allow?red:Skin.A03.C("muted"),no);
+   ReviewButton(g,ReviewBox(r,width,273,384),font,"보류","wait:"+name,gold,!yes&&!no&&!Awaiting(name));
   }
   return width+3;
  }
@@ -533,7 +572,7 @@ partial class TaskPanel {
    if(Asking){
     // Keep Back in the same corner when the number still needs confirmation.
     int back=Math.Min(w*23/100,unit*6);
-    ReviewButton(g,new Rectangle(x+w-back,y,back,unit),font,"‹ 뒤로 가기","back",gray,false,true);
+    ReviewButton(g,new Rectangle(x+w-back,y,back,unit),font,"뒤로가기","back",gray,false,true);
     w-=back;
    }
    int n=s.Names.Length;
@@ -541,11 +580,15 @@ partial class TaskPanel {
     (j+1)+"번  "+s.Label(j),"opt"+j,j==d.Index?gold:gray,j==d.Index,true);
    return;
   }
-  int sub=w*23/100;
-  LabelAt(g,(d.Manual?"선택 ":"자동 ")+(d.Index+1)+"번  ·  "+s.Label(d.Index),font,
-   new Rectangle(x+unit/3,y,Math.Max(1,w-sub*2-unit/2),unit),Skin.A01.C("text"),false);
-  ReviewButton(g,new Rectangle(x+w-sub*2,y,sub,unit),font,"주사위 "+ChoiceLog.DiceLabels[d.Dice]+" ›","roll",gray,false,true);
-  ReviewButton(g,new Rectangle(x+w-sub,y,sub,unit),font,"‹ 뒤로 가기","back",gray,false,true);
+  int width=ReviewWidth(r.Width);
+  var row=new Rectangle(r.X,y,r.Width,unit);
+  int labelX=r.Left+unit*2/3;
+  LabelAt(g,"선택 "+(d.Index+1)+"번  ·  "+s.Label(d.Index),font,
+   new Rectangle(labelX,y,Math.Max(1,r.Right-ReviewInset-width-labelX-unit/3),unit),Skin.A01.C("text"),false);
+  ReviewButton(g,ReviewBox(row,width,0,139),font,"주사위 성공","success",Skin.A03.C("done"),d.Dice==1);
+  ReviewButton(g,ReviewBox(row,width,139,206),font,"실패","failure",Skin.A03.C("no"),d.Dice==2);
+  ReviewButton(g,ReviewBox(row,width,206,273),font,"대기","pending",gold,d.Dice==3);
+  ReviewButton(g,ReviewBox(row,width,273,384),font,"뒤로가기","back",gray,false,true);
  }
 }
 

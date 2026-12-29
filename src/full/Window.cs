@@ -223,11 +223,17 @@ partial class TaskPanel:Form {
     string primaryId,string primaryLabel,string secondaryLabel,Color primaryFill,Color secondaryFill,bool confirmOnly=false){
   var s=Skin.A02;
   int pad=Math.Max(6,unit/4),right=r.Right-pad;
+  bool compact=Reviewing&&Asking&&primaryLabel!=null&&secondaryLabel!=null;
   int w=Math.Min(r.Width/4,Math.Max(r.Width*15/100,(int)(font.Size*8.2f+unit*.6f*s.K("pad"))));
+  int gap=s.I("gap");
+  if(compact){
+   gap=ReviewGap*2;right=r.Right-ReviewInset-ReviewGap;
+   w=ReviewWidth(r.Width)/2-gap;
+  }
   Action<string,string,Color,bool,int> button=(id,label,fill,hot,width)=>{
-   int inset=Math.Max(3,unit/9);
+   int inset=compact?ReviewGap:Math.Max(3,unit/9);
    var box=new Rectangle(right-width,r.Top+inset,width,unit-2*inset);
-   right=box.Left-s.I("gap");
+   right=box.Left-gap;
    bool disabled=id=="";
    using(var brush=new SolidBrush(disabled?Skin.A03.Fill(Skin.A03.C("locked"),"lockedTransparency"):s.Fill(fill)))OverlayInk.Fill(g,brush,box);
    if(!hot||disabled)using(var p=new Pen(disabled?Color.FromArgb(106,Skin.A03.C("muted")):s.C("edge")))
@@ -239,7 +245,7 @@ partial class TaskPanel:Form {
    }
   };
   if(secondaryLabel!=null)button("skip",secondaryLabel,confirmOnly?primaryFill:secondaryFill,confirmOnly,w);
-  if(primaryLabel!=null)button(primaryId,primaryLabel,primaryFill,true,w);
+  if(primaryLabel!=null)button(primaryId,primaryLabel,primaryFill,true,w+(compact?ReviewWidth(r.Width)%2:0));
   if(pages>1)button("next",(page+1)+"/"+pages+"  ›",secondaryFill,false,Math.Min(w,unit*3));
   return right;
  }
@@ -259,7 +265,7 @@ partial class TaskPanel:Form {
    int right=r.Right-6;
    if(interactive){
     string primary=Asking?(HasPick?"결과 저장":"완료 저장 "+Selected.Count):CanAsk&&!ChoosingAgain?"완료 확인":null;
-    string secondary=Asking&&r.Width>=720?"아니요 · 건너뛰기":Asking||CanSkip?"건너뛰기":null;
+    string secondary=Asking?"저장 안 함":CanSkip?"건너뛰기":null;
     string id=!Asking?"ask":HasPick||Selected.Count>0?"save":"";
     right=TaskActions(g,r,heavy,true,pages,id,primary,secondary,action.C(all?"done":"on"),action.C("bg"));
    }
@@ -293,7 +299,29 @@ partial class TaskPanel:Form {
    if(SeparateDone&&!WithMenu&&!Asking&&!ChoosingAgain&&!Visit.Scan.Unsure)
     title=Visit.Name+"  ·  미완료 "+Targets.Length+"개";
    if(Waiting>0)title="대기 "+Waiting+"  ·  "+title;
-   LabelAt(g,Notice!=""?Notice:title,heavy,new Rectangle(r.Left+pad,r.Top,Math.Max(1,right-r.Left-pad),unit),Notice==""?mint:Color.Gold,false);
+   var titleBox=new Rectangle(r.Left+pad,r.Top,Math.Max(1,right-r.Left-pad),unit);
+   var roll=Visit.Review;
+   if(Notice==""&&Reviewing&&Asking&&HasPick&&roll.Dice!=0){
+    string label="주사위 "+ChoiceLog.DiceLabels[roll.Dice];
+    string tag=roll.DiceManual?"수동":roll.DiceAutomatic?"자동":"";
+    var ink=Skin.A03.C(roll.Dice==1?"done":roll.Dice==2?"no":"wait");
+    int badge=tag==""?0:unit*6/5;
+    int span=(int)Math.Ceiling(g.MeasureString(label,heavy).Width)+unit/3;
+    int leftWidth=Math.Max(1,titleBox.Width-span-badge-unit/3);
+    string caption=title;
+    if(!NeedsChoiceCheck&&!Visit.Suggested.Overlaps(Selected)&&!Targets.Any(n=>Log.Labels(Visit.Scene,n).Contains("충돌 확인")))
+     caption=(Waiting>0?"대기 "+Waiting+"  ·  ":"")+Visit.Name+" · "+Log.Caption(Visit.Scene);
+    int used=Math.Min(leftWidth,(int)Math.Ceiling(g.MeasureString(caption,heavy).Width)+unit/4);
+    LabelAt(g,caption,heavy,new Rectangle(titleBox.Left,r.Top,used,unit),mint,false);
+    int edge=titleBox.Left+used;
+    Rule(g,edge,r.Top+unit/4,edge,r.Top+unit*3/4);
+    LabelAt(g,label,heavy,new Rectangle(edge+unit/6,r.Top,span,unit),ink,true);
+    if(badge>0){
+     var box=new Rectangle(edge+unit/6+span,r.Top+unit/5,badge,unit*3/5);
+     using(var pen=new Pen(Color.FromArgb(150,ink)))g.DrawRectangle(pen,box);
+     using(var small=new Font(normal.FontFamily,normal.Size*.8f,FontStyle.Regular,GraphicsUnit.Pixel))LabelAt(g,tag,small,box,ink,true);
+    }
+   }else LabelAt(g,Notice!=""?Notice:title,heavy,titleBox,Notice==""?mint:Color.Gold,false);
    int y=r.Top+unit;
    foreach(var item in rows.Skip(page*per).Take(per)){
     bool chosen=Asking&&Selected.Contains(item.Name);
@@ -355,6 +383,48 @@ static class PaintKit {
     }
 }
 
+// Tab is the only binding in standby. A failed activation releases even a
+// partially registered group, leaving Tab available for another attempt.
+sealed class TaskBindings {
+ internal const int FirstId=0x520;
+ static readonly Keys[] codes={Keys.Tab,Keys.Left,Keys.Right,Keys.Up,Keys.Down,Keys.Enter};
+ [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr window,int id,uint modifiers,uint key);
+ [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr window,int id);
+ readonly Func<IntPtr,int,uint,uint,bool> register;
+ readonly Func<IntPtr,int,bool> unregister;
+ IntPtr window;
+ int count;
+ internal bool Bound{get{return count>0;}}
+ internal bool Enabled{get{return count==codes.Length;}}
+ internal TaskBindings():this(RegisterHotKey,UnregisterHotKey){}
+ internal TaskBindings(Func<IntPtr,int,uint,uint,bool> add,Func<IntPtr,int,bool> remove){
+  register=add;unregister=remove;
+ }
+ internal bool Bind(IntPtr handle){
+  if(Bound)return window==handle;
+  if(!register(handle,FirstId,0x4000,(uint)Keys.Tab))return false;
+  window=handle;count=1;return true;
+ }
+ internal void Release(bool keepTab){
+  while(count>(keepTab?1:0))unregister(window,FirstId+--count);
+  if(!Bound)window=IntPtr.Zero;
+ }
+ internal Keys Enable(){
+  if(!Bound)return Keys.Tab;
+  while(count<codes.Length){
+   if(!register(window,FirstId+count,0x4000,(uint)codes[count])){
+    var failed=codes[count];Release(true);return failed;
+   }
+   count++;
+  }
+  return Keys.None;
+ }
+ internal Keys Decode(int id){
+  int i=id-FirstId;
+  return i>=0&&i<count?codes[i]:Keys.None;
+ }
+}
+
 // The two live task windows share one registration and one cursor.
 // Each panel keeps its own hit map, actions, layout and visibility.
 class KeyboardTaskPanel:TaskPanel {
@@ -364,13 +434,11 @@ class KeyboardTaskPanel:TaskPanel {
  bool Available{get{return Visible&&IsHandleCreated&&!Disposing&&!IsDisposed&&Ready;}}
  string alertHeader;
  protected void ClearKeyFocus(){CursorId=alertHeader=null;}
- const int FirstId=0x520;
- static readonly Keys[] input={Keys.Left,Keys.Right,Keys.Up,Keys.Down,Keys.Tab};
- [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr window,int id,uint modifiers,uint key);
- [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr window,int id);
+ readonly TaskBindings bindings=new TaskBindings();
+ internal Func<Rectangle,bool> ShowKeyNotice;
  [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
  readonly Timer checkFocus=new Timer{Interval=50};
- IntPtr owner,foreground;
+ IntPtr foreground;
  DateTime retryInput;
  internal Action<Keys> Unavailable;
  internal Func<bool> CanInput;
@@ -388,39 +456,52 @@ class KeyboardTaskPanel:TaskPanel {
    if(foreground!=GetForegroundWindow()){
     if(Peer!=null&&Peer.Visible)Peer.Hide();
     ReleaseInput();Hide();
-   }else if(owner==IntPtr.Zero)SyncInput();
+   }else if(!bindings.Bound||!Available)SyncInput();
   };
  }
  bool Ready{
   get{return !Visit.Closed&&!AllDone&&buttons.Count!=0&&(CanInput==null||CanInput());}
  }
+ void DisableActions(){
+  bindings.Release(true);
+  if(ShowKeyNotice!=null)ShowKeyNotice(Rectangle.Empty);
+  if(CursorId!=null){ClearKeyFocus();RedrawCursor();}
+  if(Peer!=null&&Peer.CursorId!=null){Peer.ClearKeyFocus();Peer.RedrawCursor();}
+ }
+ void ToggleActions(){
+  if(bindings.Enabled){DisableActions();return;}
+  var failed=bindings.Enable();
+  if(failed!=Keys.None){if(Unavailable!=null)Unavailable(failed);return;}
+  if(ShowKeyNotice!=null&&!ShowKeyNotice(Game))DisableActions();
+ }
  void ReleaseInput(){
   checkFocus.Stop();
-  bool transfer=owner!=IntPtr.Zero;
-  if(transfer){
-   for(int i=0;i<input.Length;i++)UnregisterHotKey(owner,FirstId+i);
-   owner=IntPtr.Zero;
-  }
+  bool transfer=bindings.Bound,resume=bindings.Enabled;
+  bindings.Release(false);
   retryInput=DateTime.MinValue;ClearKeyFocus();
-  if(transfer&&Peer!=null&&Peer.Available)Peer.SyncInput();
+  if(!transfer)return;
+  var peer=Peer;
+  if(peer!=null&&peer.Available){
+   peer.SyncInput();
+   if(resume&&peer.bindings.Bound&&peer.Game==Game){
+    peer.ToggleActions();
+    if(peer.bindings.Enabled)return;
+   }
+  }
+  if(resume&&ShowKeyNotice!=null)ShowKeyNotice(Rectangle.Empty);
+  if(peer!=null&&peer.CursorId!=null){peer.ClearKeyFocus();peer.RedrawCursor();}
  }
  void SyncInput(){
   if(!Available){ReleaseInput();return;}
-  if(owner!=IntPtr.Zero)return;
-  if(Peer!=null&&Peer.owner!=IntPtr.Zero){checkFocus.Stop();retryInput=DateTime.MinValue;return;}
+  if(bindings.Bound)return;
+  if(Peer!=null&&Peer.bindings.Bound){checkFocus.Stop();retryInput=DateTime.MinValue;return;}
   if(DateTime.UtcNow<retryInput)return;
   foreground=GetForegroundWindow();
   if(Game.IsEmpty||Game!=TargetWindow.Active()||foreground!=GetForegroundWindow())return;
-  for(int i=0;i<input.Length;i++){
-   // No modifiers or auto-repeat. Never take e.g. Alt+Tab or Shift+Tab.
-   if(RegisterHotKey(Handle,FirstId+i,0x4000,(uint)input[i]))continue;
-   for(int j=0;j<i;j++)UnregisterHotKey(Handle,FirstId+j);
-   if(retryInput==DateTime.MinValue&&Unavailable!=null)Unavailable(input[i]);
+  if(!bindings.Bind(Handle)){
+   if(retryInput==DateTime.MinValue&&Unavailable!=null)Unavailable(Keys.Tab);
    retryInput=DateTime.UtcNow.AddSeconds(1);
-   checkFocus.Start();
-   return;
-  }
-  owner=Handle;retryInput=DateTime.MinValue;
+  }else retryInput=DateTime.MinValue;
   checkFocus.Start();
  }
  protected override void OnVisibleChanged(EventArgs e){
@@ -440,16 +521,17 @@ class KeyboardTaskPanel:TaskPanel {
  }
  protected override void WndProc(ref Message m){
   if(m.Msg==0x0312){
-   int i=m.WParam.ToInt32()-FirstId;
-   if(i>=0&&i<input.Length){
-    if(owner!=IntPtr.Zero&&Available&&!Game.IsEmpty&&Game==TargetWindow.Active()){
+   var key=bindings.Decode(m.WParam.ToInt32());
+   if(key!=Keys.None&&Available&&foreground==GetForegroundWindow()&&!Game.IsEmpty&&Game==TargetWindow.Active()){
+    if(key==Keys.Tab)ToggleActions();
+    else{
      var peer=Peer;
      bool pair=peer!=null&&peer.Available&&peer.Game==Game;
      var target=pair&&(peer.CursorId!=null||CursorId==null&&peer==above)?peer:this;
-     target.RouteKey(input[i],pair);
+     target.RouteKey(key,pair);
     }
-    return;
    }
+   return;
   }
   base.WndProc(ref m);
  }
@@ -487,7 +569,7 @@ class KeyboardTaskPanel:TaskPanel {
  internal bool HandleKey(Keys key){
   if(!Ready||!SameView()){CursorId=null;return false;}
   var here=buttons.FirstOrDefault(p=>p.Value==CursorId);
-  if(key==Keys.Tab){
+  if(key==Keys.Enter){
    if(here.Value!=null&&pressed==null)RunAction(here.Value);
    return false;
   }

@@ -24,6 +24,96 @@ class OcrReadException:Exception {
  public OcrReadException(Exception cause):base(cause.Message,cause){}
 }
 static partial class Recognizer {
+ // A horizontal rule below the check name and the target value under
+ // it identify the roll panel. The die face is animated, never score it.
+ internal static bool DicePanel(Bitmap b){
+  if(b.Width<480||b.Height<270)return false;
+  int mid=b.Width/2,y=(int)Math.Round(b.Height*260.5/1440);
+  int delta=Math.Max(2,b.Height/240),span=Math.Max(1,b.Height/480);
+  int bright=0;
+  for(int i=-8;i<=8;i++){
+   int x=mid+i*b.Width/120;
+   int bg=Math.Max(b.GetPixel(x,y-delta).G,b.GetPixel(x,y+delta).G);
+   for(int j=y-span;j<=y+span;j++)
+    if(b.GetPixel(x,j).G>=bg+24){bright++;break;}
+  }
+  if(bright<13)return false;
+  // Require both light strokes and dark gaps where the target is drawn.
+  int ink=0,space=0;
+  for(int i=-64;i<=64;i+=4)for(int j=290;j<=346;j+=4){
+   Color c=b.GetPixel(mid+i*b.Width/2560,j*b.Height/1440);
+   if(c.R>178&&c.G>178&&c.B>178)ink++;
+   if(c.G<128)space++;
+  }
+  return ink>=6&&space>=90;
+ }
+ internal static int DiceWord(string text){
+  switch(Key(text)){
+   case "성공":case "대성공":case "판정성공":case "굴림성공":case "주사위성공":
+   case "주사위판정성공":case "주사위굴림성공":case "success":case "greatsuccess":return 1;
+   case "실패":case "대실패":case "판정실패":case "굴림실패":case "주사위실패":
+   case "주사위판정실패":case "주사위굴림실패":case "failure":case "fail":return 2;
+   default:return 0;
+  }
+ }
+ // The two circles in 성공 often get split off by Korean OCR. Check
+ // the actual lettering inside the gold ribbon, never just its color.
+ static readonly string[] successInk={
+  ".....##......#.....###########...",
+  ".....##......#..............##...",
+  ".....##...####..............##...",
+  "....###...####.........#....#....",
+  "....####.....#.........##...#....",
+  "...##..##....#.........##........",
+  "..##....##...#...###############.",
+  "..#..........#....#############..",
+  ".................................",
+  ".....########........#######.....",
+  "....##......##.....##########....",
+  "....##.......#.....##.......##...",
+  "....##.......#.....#........##...",
+  "....###....###.....###.....###...",
+  ".....########.......#########...."
+ };
+ static bool SuccessRibbon(Bitmap b){
+  int w=b.Width,h=b.Height;
+  foreach(int x in new[]{1180,1380}){
+   var c=b.GetPixel(x*w/2560,976*h/1440);
+   if(c.R<175||c.G<145||c.R-c.B<42)return false;
+  }
+  int ink=0,extra=0,total=0;
+  for(int y=0;y<successInk.Length;y++){
+   var line=successInk[y];
+   for(int x=0;x<line.Length;x++){
+    bool dark=b.GetPixel((1234+x*3)*w/2560,(955+y*3)*h/1440).G<146;
+    if(line[x]=='#'){total++;if(dark)ink++;}
+    else if(dark)extra++;
+   }
+  }
+  return ink*100>=total*72&&extra*100<=total*35;
+ }
+ internal static int DiceResult(Bitmap b){
+  // Outcome ribbon below the die, not its rolling number, reward text
+  // or the pre-roll TOUCH prompt. Korean OCR can split large syllables.
+  if(SuccessRibbon(b))return 1;
+  foreach(int scale in new[]{1,2,3}){
+   using(var region=new Bitmap(104*scale+60,26*scale+40,PixelFormat.Format32bppArgb)){
+    using(var g=Graphics.FromImage(region)){
+     g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+     g.Clear(b.GetPixel(b.Width*1160/2560,b.Height*976/1440));
+     g.DrawImage(b,new Rectangle(30,20,104*scale,26*scale),1124f*b.Width/2560,937f*b.Height/1440,
+      312f*b.Width/2560,78f*b.Height/1440,GraphicsUnit.Pixel);
+    }
+    var lines=ReadRaw(region);
+    if(lines.Count!=1)continue;
+    var box=lines[0].Box;
+    if(box.Height<7*scale||Math.Abs(box.Left+box.Width/2-region.Width/2)>region.Width/9)continue;
+    int found=DiceWord(lines[0].Text);
+    if(found!=0)return found;
+   }
+  }
+  return 0;
+ }
  static OcrEngine KoreanEngine(){return OcrEngine.TryCreateFromLanguage(new Language("ko"));}
  internal static bool HasKoreanOcr(){return KoreanEngine()!=null;}
 

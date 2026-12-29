@@ -143,6 +143,7 @@ sealed class PriorityPanel:Form {
  readonly int[] stats=new int[3];
  internal int Gap;
  internal Rectangle BoundsOf(string id){foreach(var p in buttons)if(p.Value==id)return p.Key;return Rectangle.Empty;}
+ bool SortieLocked{get{return Trip!=null&&Trip.ChaosMode;}}
  void RefreshCounts(){
   var a=Open?Draft:saved;
   int nextTotal=Trip==null?0:Trip.TotalAnchors,expected=-1;
@@ -199,7 +200,7 @@ sealed class PriorityPanel:Form {
   if(id=="open"){Draft=(int[])saved.Clone();slot=0;Open=true;}
   else if(!Open)return;
   else if(id=="cancel"){Open=false;}
-  else if(id=="sortie")Draft[3]=(Draft[3]&7)^Route.SortieGoal;
+  else if(id=="sortie"){if(!SortieLocked)Draft[3]=(Draft[3]&7)^Route.SortieGoal;}
   else if(id=="elite"||id=="unknown"){
    if(!Sortie.On(Draft[3]))Draft[3]^=id=="elite"?1:2;
   }else if(id.StartsWith("mode")){
@@ -293,7 +294,7 @@ sealed class PriorityPanel:Form {
  }
  internal string Summary(int flags){
   if(!Sortie.On(flags)){
-   if((flags&3)==0)return "출격 꺼짐";
+   if((flags&3)==0)return SortieLocked?"카오스 모드":"출격 꺼짐";
    return String.Join(" · ",new[]{(flags&1)!=0?"엘리트 3+":"",(flags&2)!=0?"미확인 3+":""}.Where(s=>s!=""));
   }
   if(Sortie.Mode(flags)==Sortie.Priority)return total>=3?"앵커 3/3 · 기본 순위":"앵커 우선  "+total+"/3";
@@ -331,7 +332,7 @@ sealed class PriorityPanel:Form {
    };
    Action<Rectangle,string,string,bool> button=(box,id,label,on)=>{
     bool check=id=="sortie"||id=="elite"||id=="unknown";
-    bool locked=check&&active&&id!="sortie";
+    bool locked=check&&(id=="sortie"?SortieLocked:active);
     bool apply=id=="apply",cancel=id=="cancel";
     var s=check?Skin.N01:skin;
     int border=Math.Max(1,(int)Math.Round(row*(on||cancel?.044:.027)*s.K("border")));
@@ -456,6 +457,7 @@ sealed class PriorityPanel:Form {
  }
 }
 // The busy indicator uses a small surface. The warning is part of the route bitmap.
+#endif
 static class RouteNotice {
  internal static Rectangle Fit(Rectangle area,Skin s,IEnumerable<Rectangle> occupied){
   float z=Math.Min(area.Width/2560f,area.Height/1440f)*s.K("scale");
@@ -472,7 +474,8 @@ static class RouteNotice {
   int width=(int)w,height=(int)h;
   return height<1?Rectangle.Empty:new Rectangle(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height);
  }
- internal static void DrawWarning(Graphics g,Rectangle box){
+ internal static void DrawWarning(Graphics g,Rectangle box){DrawPlate(g,box,"지도 연결 안 됨",false);}
+ internal static void DrawPlate(Graphics g,Rectangle box,string label,bool keyboard){
   if(box.IsEmpty)return;
   Skin s=Skin.N10;
   var state=g.Save();
@@ -495,12 +498,18 @@ static class RouteNotice {
      g.DrawEllipse(pen,37,10,4,4);g.Restore(corner);
     }
     pen.Width=5;pen.LineJoin=LineJoin.Round;
-    g.DrawPolygon(pen,new[]{new Point(69,19),new Point(95,66),new Point(43,66)});
-    g.DrawLine(pen,69,35,69,50);brush.Color=accent;g.FillEllipse(brush,66,54,6,6);
+    if(keyboard){
+     pen.Width=3;brush.Color=accent;
+     g.DrawRectangle(pen,39,24,60,38);
+     for(int y=30;y<=40;y+=10)for(int x=45;x<=90;x+=9)g.FillRectangle(brush,x,y,5,5);
+     g.FillRectangle(brush,52,51,34,5);
+    }else{
+     g.DrawPolygon(pen,new[]{new Point(69,19),new Point(95,66),new Point(43,66)});
+     g.DrawLine(pen,69,35,69,50);brush.Color=accent;g.FillEllipse(brush,66,54,6,6);
+    }
     brush.Color=s.C("text");
     using(var font=new Font("맑은 고딕",32f*s.K("font"),s.Weight,GraphicsUnit.Pixel))
     using(var fmt=new StringFormat{LineAlignment=StringAlignment.Center,FormatFlags=StringFormatFlags.NoWrap}){
-     string label="지도 연결 안 됨";
      float fit=Math.Min(1,249/g.MeasureString(label,font).Width);
      g.TranslateTransform(119,42);g.ScaleTransform(fit,fit);
      g.DrawString(label,font,brush,new RectangleF(0,-38,255/fit,76),fmt);
@@ -509,6 +518,33 @@ static class RouteNotice {
   }finally{g.Restore(state);}
  }
 }
+#if FULL || ACHV
+// Independent click-through surface. Never change the route bitmap or its lifetime.
+sealed class TaskKeyNotice:Glass {
+ internal static Rectangle Position(Rectangle game,bool centerBusy){
+  var box=RouteNotice.Fit(game,Skin.N10,Enumerable.Empty<Rectangle>());
+  if(centerBusy&&!box.IsEmpty)box.Offset(0,box.Height+Math.Max(4,game.Height/120));
+  return box;
+ }
+ internal static void PaintNotice(Bitmap image){
+  using(var g=Graphics.FromImage(image)){
+   g.Clear(Color.Transparent);
+   RouteNotice.DrawPlate(g,new Rectangle(Point.Empty,image.Size),"도전과제 단축키 ON",true);
+  }
+ }
+ internal bool Display(Rectangle game,bool centerBusy,bool refresh=false){
+  if(game.IsEmpty){if(Visible)Hide();return true;}
+  var box=Position(game,centerBusy);
+  if(box.IsEmpty||TargetWindow.Active()!=game)return false;
+  if(Visible&&Bounds==box&&!refresh)return true;
+  Bounds=box;
+  if(!OverlayLayer.PresentCanvas(this,canvas,PaintNotice))return false;
+  if(!Visible)Show();
+  return true;
+ }
+}
+#endif
+#if !ACHV
 // The forward button is observed on the UI capture tick, independently of
 // the slower map/OCR worker. No map evidence starts a transition.
 sealed class RouteWait:Glass {
@@ -702,8 +738,11 @@ static class Badge {
   }
  }
 }
+#endif
 class Glass:Form{
+#if !ACHV
  public Route PathMap;
+#endif
  [DllImport("user32.dll",SetLastError=true)]
  static extern bool SetWindowDisplayAffinity(IntPtr window,uint affinity);
  public bool Excluded {get;private set;}
@@ -711,6 +750,7 @@ class Glass:Form{
   base.OnHandleCreated(e);
   Excluded=SetWindowDisplayAffinity(Handle,0x11);
  }
+#if !ACHV
  internal static bool SameDrawing(Route a,Route b){
   if(a==null||b==null||a.MapArea!=b.MapArea||a.Mini!=b.Mini||a.Global!=b.Global||a.VisibleOnly!=b.VisibleOnly||a.Hint!=b.Hint||
      a.Number!=b.Number||a.StepBase!=b.StepBase||a.Best.Count!=b.Best.Count||
@@ -722,6 +762,7 @@ class Glass:Form{
   }
   return true;
  }
+#endif
  public Glass(){
   FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;
   AutoScaleMode=AutoScaleMode.None;
@@ -735,6 +776,7 @@ class Glass:Form{
  protected readonly BitmapSlot canvas=new BitmapSlot();
  protected override void OnHandleDestroyed(EventArgs e){canvas.Clear();base.OnHandleDestroyed(e);}
  protected override void OnVisibleChanged(EventArgs e){if(!Visible)canvas.Clear();base.OnVisibleChanged(e);}
+#if !ACHV
  internal void PaintRoute(Bitmap image){
   var size=image.Size;
   using(var g=Graphics.FromImage(image)){
@@ -762,5 +804,5 @@ class Glass:Form{
   if(!OverlayLayer.PresentCanvas(this,canvas,PaintRoute)){Hide();return;}
   if(!Visible)Show();
  }
-}
 #endif
+}

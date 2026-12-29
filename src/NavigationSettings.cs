@@ -77,10 +77,11 @@ partial class Guide {
  void LoadNavigation(){
   if(File.Exists(AnchorPath)){
    int floor,total;var pair=File.ReadAllText(AnchorPath).Trim().Split(',');
-   if(pair.Length==2&&int.TryParse(pair[0],out floor)&&int.TryParse(pair[1],out total)&&floor>=0&&total>=floor)
+   if(pair.Length==3&&pair[2]=="chaos")trip.RestoreAnchors(0,0,true);
+   else if(pair.Length==2&&int.TryParse(pair[0],out floor)&&int.TryParse(pair[1],out total)&&floor>=0&&total>=floor)
     trip.RestoreAnchors(floor,total);
   }
-  if(!File.Exists(NavPath))return;
+  if(!File.Exists(NavPath)){Priorities();return;}
   var lines=File.ReadAllLines(NavPath);
   string ranks=lines.Length==2?NormalizeRanks(lines[0],legacyWeights):null;
   if(ranks==null||(lines[1]!="0"&&lines[1]!="1"))
@@ -89,7 +90,7 @@ partial class Guide {
   navOn.Checked=lines[1]=="1";
  }
  void SaveNavigation(){
-  string marks=trip.FloorAnchors+","+trip.TotalAnchors;
+  string marks=trip.FloorAnchors+","+trip.TotalAnchors+(trip.ChaosMode?",chaos":"");
   if(!File.Exists(AnchorPath)||File.ReadAllText(AnchorPath)!=marks)Write(AnchorPath,marks);
   string value=RankPrefs()+"\r\n"+(navOn.Checked?"1":"0");
   if(!File.Exists(NavPath)||File.ReadAllText(NavPath)!=value)Write(NavPath,value);

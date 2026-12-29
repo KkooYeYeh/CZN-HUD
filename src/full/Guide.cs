@@ -164,6 +164,12 @@ partial class Guide:Form{
   return scope==""?"":region;
  }
  readonly CheckBox topText=Option("상단 과제 안내"),askDone=Option("선택 후 완료 확인"),showDone=Option("완료 과제·구역 표시");
+ readonly TaskKeyNotice keyNotice=new TaskKeyNotice();
+#if FULL
+ bool CenterBusy{get{return routeWait.Waiting||overlay.Visible&&overlay.PathMap!=null&&overlay.PathMap.WarnDisconnected;}}
+#else
+ bool CenterBusy{get{return false;}}
+#endif
  readonly KeyboardTaskPanel panel=new KeyboardTaskPanel();
  readonly TaskPanel preview=new TaskPanel();
  readonly RoomPanel roomPanel=new RoomPanel();
@@ -538,6 +544,7 @@ partial class Guide:Form{
   navOn.CheckedChanged+=SetFeature;tasksOn.CheckedChanged+=SetFeature;
   doneTime.SelectedIndexChanged+=delegate{ChangeSettings();};
   panel.AttachBelow(alerts);
+  panel.ShowKeyNotice=alerts.ShowKeyNotice=rect=>keyNotice.Display(rect,CenterBusy);
   panel.RefreshAfterAction=roomPanel.RefreshAfterAction=ShowTasks;
   panel.CanInput=delegate{return live&&Tracking&&pendingSave==null&&(!roomPanel.Visible||roomPanel.Expanded);};
   alerts.CanInput=delegate{return live&&Tracking&&autoCheck.Checked&&alerts.Pending.Count>0;};
@@ -567,9 +574,9 @@ partial class Guide:Form{
     if(dirty&&!Ask("저장하지 않은 과제 변경을 버리고 닫을까요?")){e.Cancel=true;return;}
    }
 #if !ACHV
-   timer.Stop();epoch++;corner.Dispose();overlay.Close();priorityPanel.Dispose();routeWait.Dispose();panel.Dispose();roomPanel.Dispose();foreach(var item in acquisitions)item.Dispose();alerts.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
+   timer.Stop();epoch++;corner.Dispose();overlay.Close();priorityPanel.Dispose();routeWait.Dispose();panel.Dispose();roomPanel.Dispose();foreach(var item in acquisitions)item.Dispose();alerts.Dispose();keyNotice.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
 #else
-   timer.Stop();epoch++;corner.Dispose();panel.Dispose();roomPanel.Dispose();foreach(var item in acquisitions)item.Dispose();alerts.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
+   timer.Stop();epoch++;corner.Dispose();panel.Dispose();roomPanel.Dispose();foreach(var item in acquisitions)item.Dispose();alerts.Dispose();keyNotice.Dispose();rewardPanel.Dispose();preview.Dispose();try{SavePrefs();}catch(Exception ex){Error(ex);}
 #endif
   };
   timer.Tick+=delegate{try{TickLive();}catch(Exception ex){StopLive();status.Text=ex.Message;}};timer.Start();
@@ -606,6 +613,9 @@ partial class Guide:Form{
   dirty=true;FilterTasks(true);
   status.Text=rows.Count+"개 삭제 예정  ·  ‘변경 저장’을 누르면 목록에 반영됩니다.";
  }
+ void OpenRecordFolder(){
+  Process.Start(new ProcessStartInfo(season.Dir){UseShellExecute=true});
+ }
  Control RulePanel(){
   var headers=TaskBook.Header;
   grid.EnableHeadersVisualStyles=false;grid.ColumnHeadersDefaultCellStyle.BackColor=Navy;grid.ColumnHeadersDefaultCellStyle.ForeColor=Color.White;
@@ -635,7 +645,7 @@ partial class Guide:Form{
   };
   grid.UserDeletedRow+=delegate{dirty=true;RefreshAfterEdit();};
   grid.CurrentCellDirtyStateChanged+=delegate{if(grid.CurrentCell is DataGridViewCheckBoxCell&&grid.IsCurrentCellDirty)grid.CommitEdit(DataGridViewDataErrorContexts.Commit);};
-  var edits=Bar(B("변경 저장",SaveRules,true),B("변경 취소",()=>CancelRuleChanges(Ask)),B("과제 추가",()=>{taskQuery.Clear();unfinishedOnly.Checked=false;grid.Focus();grid.CurrentCell=grid.Rows[grid.NewRowIndex].Cells[6];grid.BeginEdit(true);}),B("과제 삭제",()=>DeleteRules(Ask)),Bar(L("이름 검색",98),taskQuery,unfinishedOnly),matchCount);
+  var edits=Bar(B("변경 저장",SaveRules,true),B("변경 취소",()=>CancelRuleChanges(Ask)),B("기록 폴더 열기",OpenRecordFolder),B("과제 추가",()=>{taskQuery.Clear();unfinishedOnly.Checked=false;grid.Focus();grid.CurrentCell=grid.Rows[grid.NewRowIndex].Cells[6];grid.BeginEdit(true);}),B("과제 삭제",()=>DeleteRules(Ask)),Bar(L("이름 검색",98),taskQuery,unfinishedOnly),matchCount);
   foreach(var button in edits.Controls.OfType<Button>())button.Padding=new Padding(4,3,4,3);
   return Rows(2,Bar(B("업적 검색·수정",SearchTasks,true),B("묶음 보기",ShowBundles),B("선택지 기록",ShowChoices),B("최근 선택지 기록 수정",ShowRecent,true),totals),edits,grid,Bar(L("Esc로 검색어 지우기   ·   변경 저장은 전체 목록에 적용됩니다.",610)));
  }

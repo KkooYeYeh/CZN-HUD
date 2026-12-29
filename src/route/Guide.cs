@@ -341,7 +341,7 @@ partial class Guide:Form{
   var launchColumn=new FlowLayoutPanel{FlowDirection=FlowDirection.TopDown,WrapContents=false,
    AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=Padding.Empty};
   launchColumn.Controls.AddRange(new Control[]{resetMap,startInTray});
-  var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>MessageBox.Show("1. 우선순위를 정하고 실시간 켜기를 누르세요.\r\n2. 게임에서 M을 눌러 지도를 열고 보스까지 천천히 넘기세요.\r\n3. 지도 연결 완료가 뜨면 M으로 닫고 초록색 경로를 따라가세요.\r\n\r\n전체 지도 오른쪽 아래에서 순위와 출격 모드를 바꾸고 적용하세요.\r\n안내가 어긋나면 M으로 현재 위치를 다시 보여 주세요.\r\n\r\n톱니바퀴로 창을 열고 LIVE로 인식을 켜거나 끕니다.\r\n트레이 우클릭 → 종료는 즉시 종료됩니다.",Text))),fontSize);
+  var header=Toolbar(Bar(title,liveColumn,launchColumn,B("도움말",()=>MessageBox.Show("1. 우선순위를 정하고 실시간 켜기를 누르세요.\r\n2. 게임에서 M을 눌러 지도를 열고 보스까지 천천히 넘기세요.\r\n3. 지도 연결 완료가 뜨면 M으로 닫고 초록색 경로를 따라가세요.\r\n\r\n전체 지도 오른쪽 아래에서 순위와 출격 모드를 바꾸고 적용하세요.\r\n안내가 어긋나면 M으로 현재 위치를 다시 보여 주세요.\r\n\r\n편성 전에 실시간 인식을 켜세요. ‘전투원 편성’과 카오스 ‘팀 편성’을 인식하면 이전 지도와 앵커 수가 초기화됩니다.\r\n카오스에서는 ‘출격 모드’가 잠깁니다. 일반 출격의 ‘전투원 편성’을 인식하면 기존 설정이 복원됩니다.\r\n\r\n톱니바퀴로 창을 열고 LIVE로 인식을 켜거나 끕니다.\r\n트레이 우클릭 → 종료는 즉시 종료됩니다.",Text))),fontSize);
   header.BackColor=Navy;header.Padding=new Padding(10,9,10,9);
   status.Dock=DockStyle.Fill;status.Margin=new Padding(13,2,6,4);status.ForeColor=Teal;
   Controls.Add(Rows(1,header,FeaturePage(navOn,MapPanel()),status));

@@ -18,8 +18,15 @@ partial class Guide {
  readonly CheckBox showSecond=Option("차선 표시");
  readonly ComboBox sortieMode=Combo(new[]{"기본","앵커 우선","수동 설정"},134,0);
  readonly ComboBox sortieCount=Combo(new[]{"0개","1개","2개","3개"},76,1);
+ // The controls keep the preferred sortie settings while Chaos temporarily locks them.
+ int PreferredGoals(){
+  int flags=(sortieGoal.Checked?Route.SortieGoal:0)|(eliteGoal.Checked?1:0)|(unknownGoal.Checked?2:0);
+  return sortieGoal.Checked?Sortie.Pack(flags,sortieMode.SelectedIndex,sortieMode.SelectedIndex==Sortie.Manual?sortieCount.SelectedIndex:0):flags;
+ }
  void EnableGoals(){
-  bool on=sortieGoal.Checked;
+  bool on=sortieGoal.Checked&&!trip.ChaosMode;
+  ((OptionBox)sortieGoal).Locked=trip.ChaosMode;
+  sortieGoal.Enabled=navOn.Checked&&!trip.ChaosMode;
   ((OptionBox)eliteGoal).Locked=((OptionBox)unknownGoal).Locked=on;
   eliteGoal.Enabled=unknownGoal.Enabled=navOn.Checked&&!on;
   sortieMode.Enabled=navOn.Checked&&on;
@@ -34,8 +41,7 @@ partial class Guide {
    if(secondary.SelectedIndex==0||third.SelectedIndex==PrimaryId||third.SelectedIndex==secondary.SelectedIndex)third.SelectedIndex=0;
    EnableGoals();
    route.SeasonMeals=tiles!=null&&tiles.SeasonMeals;
-   int flags=(sortieGoal.Checked?Route.SortieGoal:0)|(eliteGoal.Checked?1:0)|(unknownGoal.Checked?2:0);
-   route.Goals=sortieGoal.Checked?Sortie.Pack(flags,sortieMode.SelectedIndex,sortieMode.SelectedIndex==Sortie.Manual?sortieCount.SelectedIndex:0):flags;
+   route.Goals=trip.ActiveGoals(PreferredGoals());
    route.ShowSecond=showSecond.Checked;
    route.Weight=Route.Priority(kinds[PrimaryId],kinds[secondary.SelectedIndex],kinds[third.SelectedIndex]);
   }finally{setting=false;}
@@ -43,7 +49,7 @@ partial class Guide {
  }
  // Retain the old first settings line for compatibility without exposing a score editor.
  string legacyWeights=String.Join(",",Route.Presets[0]);
- string RankPrefs(){return PrimaryId+","+secondary.SelectedIndex+","+third.SelectedIndex+","+(showSecond.Checked?"1":"0")+","+route.Goals;}
+ string RankPrefs(){return PrimaryId+","+secondary.SelectedIndex+","+third.SelectedIndex+","+(showSecond.Checked?"1":"0")+","+PreferredGoals();}
  void LoadRanks(string value){
   string[] parts=value.Split(',');int a,b,c,goals=0;
   if(parts.Length==5&&(!Int32.TryParse(parts[4],out goals)||goals<0||goals>127||Sortie.Mode(goals)>Sortie.Manual))return;
@@ -63,7 +69,8 @@ partial class Guide {
   if(!navOn.Checked)return false;
   string prior=RankPrefs();
   try{
-   LoadRanks(String.Join(",",ranks.Take(3))+","+(showSecond.Checked?"1":"0")+","+ranks[3]);
+   int goals=trip.ChaosMode?(PreferredGoals()&~3)|(ranks[3]&3):ranks[3];
+   LoadRanks(String.Join(",",ranks.Take(3))+","+(showSecond.Checked?"1":"0")+","+goals);
    SavePrefs();
   }catch(Exception ex){LoadRanks(prior);status.Text="순위 저장 실패  ·  "+ex.Message;return false;}
   epoch++;next=DateTime.MinValue;
@@ -194,6 +201,20 @@ partial class Guide {
   }
  }
 #endif
+#if !ACHV
+ void ApplyFormation(FormationKind formation){
+  if(formation==FormationKind.None)return;
+  bool team=formation==FormationKind.Chaos;
+  if(!trip.HasRunState&&trip.ChaosMode==team)return;
+  trip.NewRun(team);routeWait.Reset();priorityPanel.Dismiss();overlay.Hide();
+#if FULL
+  ClearRewards();roomPanel.Forget();panel.Hide();
+#endif
+  Priorities();
+  status.Text=team?"카오스 팀 편성 · 앵커 초기화 및 출격 모드 잠금":"전투원 편성 · 앵커 누적 초기화";
+  try{SavePrefs();}catch(Exception ex){status.Text="앵커 초기화 저장 실패 · "+ex.Message;}
+ }
+#endif
  void TickLive(){
   var rect=TargetWindow.Active();
 #if FULL || ACHV
@@ -233,6 +254,7 @@ partial class Guide {
   bool checkExit=false;
 #endif
 #if FULL || ACHV
+  if(keyNotice.Visible)keyNotice.Display(rect,CenterBusy);
   Visit watchVisit=Tracking?(hold.Checked?inbox.Current:panel.Visit):null;
   if(pendingSave!=null&&(rect.IsEmpty||pendingSave.Epoch!=epoch))FinishAnswer(false);
   bool watchResult=collectChoices.Checked&&panel.Prompt&&watchVisit!=null&&!watchVisit.Closed&&watchVisit.Scene!=null&&!watchVisit.CompletedOnly&&!watchVisit.Review.Ready;
@@ -378,7 +400,7 @@ partial class Guide {
    var recognitionSize=native?GameFit.Center(rect.Size).Size:rect.Size;
 #endif
 #if !ACHV
-   bool formation=false,checkFormation=trip.HasRunState;
+   FormationKind formation=FormationKind.None;
 #endif
 #if FULL || ACHV
    Route scanned=null;bool cards=false;int mark=-1,slots=0;
@@ -399,6 +421,11 @@ partial class Guide {
 #endif
 #if FULL || ACHV
    bool continued=false,watchContinue=panel.Prompt&&reading!=null&&(reading.Seen||reading.Scene!=null)&&!reading.Closed&&!reading.CompletedOnly;
+   // Capture the draft identity before leaving the UI thread. A different
+   // visit, a revised selection or an explicit correction cancels this read.
+   var rolling=collect&&watchContinue&&reading.Scene!=null&&!reading.Scan.Changed&&reading.Review.MonitorRoll?reading.Review:null;
+   int rollRevision=rolling==null?-1:rolling.PickRevision,rollResult=0;
+   bool rollPanel=false,recentRoll=rolling!=null&&rolling.RecentPanel(captured);
    bool retryMenu=collect&&reading!=null&&(!reading.Closed||reading.Scene!=null)&&(reading.Scene==null||reading.Scan.Unsure);
    bool menuRead=false;
    Point[] tops=null;
@@ -424,14 +451,12 @@ partial class Guide {
     using(var views=native?new GameViews(frame,frame.Height):null){
     var image=native?views.Main:frame;
 #if !ACHV
-    if(checkFormation){
-     try{formation=Recognizer.Formation(frame);}catch(Exception){formation=false;}
-#if FULL || ACHV
-     if(formation)return new List<Line>();
+    try{formation=Recognizer.Formation(frame);}catch(Exception){formation=FormationKind.None;}
+#if FULL
+    if(formation!=FormationKind.None)return new List<Line>();
 #else
-     if(formation)return;
+    if(formation!=FormationKind.None)return;
 #endif
-    }
 #endif
 #if FULL || ACHV
     if(watchToast){
@@ -447,6 +472,15 @@ partial class Guide {
     if(checkedCards)cards=Recognizer.Cards(image);
     bool checkedMark=cards&&(watchRewards||collect||scanned!=null&&watchContinue);
     if(checkedMark)mark=Recognizer.ChoiceMark(image,image.Height,out slots);
+    if(collect&&watchContinue&&scanned==null&&slots==0&&(cards||rolling!=null)){
+     try{
+      rollPanel=Recognizer.DicePanel(image);
+      // The dismissal line below a settled roll also looks like a card edge.
+      // Keep filtering it even after a result has been accepted.
+      if(rollPanel)cards=false;
+      if(rolling!=null&&(rollPanel||recentRoll&&!cards))rollResult=Recognizer.DiceResult(image);
+     }catch(Exception){rollResult=0;} // OCR unavailable: leave manual buttons usable.
+    }
     if(cards&&scanned!=null&&watchContinue){
      if(slots>=2)scanned=null;
     }
@@ -500,13 +534,8 @@ partial class Guide {
    if(ocrError){OcrFailed();if(epoch!=id)return;}
 #endif
 #if !ACHV
-   if(formation){
-    trip.NewRun();routeWait.Reset();priorityPanel.Dismiss();overlay.Hide();
-#if FULL || ACHV
-    ClearRewards();roomPanel.Forget();panel.Hide();
-#endif
-    status.Text="전투원 편성 · 앵커 누적 초기화";
-    try{SavePrefs();}catch(Exception ex){status.Text="앵커 초기화 저장 실패 · "+ex.Message;}
+   if(formation!=FormationKind.None){
+    ApplyFormation(formation);
     next=DateTime.UtcNow.AddMilliseconds(250);processed=true;return;
    }
    // A newer exit cue supersedes a map scan still in flight. Do not feed
@@ -586,6 +615,8 @@ partial class Guide {
      if(transientVisit!=null&&!transientVisit.Closed)transientVisit.Scan.Moving();
     }
     var currentVisit=hold.Checked?inbox.Current:panel.Visit;
+    if(rolling!=null&&currentVisit==reading&&!reading.Closed&&reading.Review==rolling)
+     rolling.ReadRoll(rollRevision,captured,rollPanel,rollResult);
     if(continued&&currentVisit!=null&&currentVisit==reading)currentVisit.SeeContinue();
     if(collect&&panel.Prompt&&currentVisit!=null&&!currentVisit.Closed&&currentVisit.Scene!=null){
      var draft=currentVisit.Review;
@@ -617,8 +648,9 @@ partial class Guide {
    var waitingVisit=hold.Checked?inbox.Current:panel.Visit;
    bool needVote=cards&&collect&&waitingVisit!=null&&!waitingVisit.Closed&&waitingVisit.Scan.Unsure;
    bool slow=needVote&&waitingVisit.Scan.Failures>=3;
+   bool pollRoll=rolling!=null&&rolling.RecentPanel(captured)&&!reading.Closed;
    if(needVote&&!slow&&timer.Interval>90)timer.Interval=90;
-   next=DateTime.UtcNow.AddMilliseconds(title!=""?100:slow?500:needVote?75:panel.Visit.Seen&&!panel.Visit.Ask&&!panel.Visit.Closed?310:watchToast?400:panel.Visit.Name==""?850:600);
+   next=DateTime.UtcNow.AddMilliseconds(pollRoll?80:title!=""?100:slow?500:needVote?75:panel.Visit.Seen&&!panel.Visit.Ask&&!panel.Visit.Closed?310:watchToast?400:panel.Visit.Name==""?850:600);
 
   }catch(OcrReadException){if(!IsDisposed&&epoch==id){OcrFailed();next=DateTime.UtcNow.AddSeconds(1);}
 #else

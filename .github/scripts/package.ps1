@@ -46,13 +46,12 @@ $png = [IO.File]::ReadAllBytes($Header)
 if ($png.Length -lt 33 -or [Convert]::ToHexString($png,0,24) -cne '89504E470D0A1A0A0000000D4948445200000DD4000001AA') {
     throw 'Expected a 3540 x 426 PNG header'
 }
+$files.Add('DB/Header.png', $Header)
 [void][IO.Directory]::CreateDirectory($OutputDir)
 foreach ($name in 'CZN-HUD-Update.zip','CZN-HUD.zip') {
+    $prefix = if ($name -eq 'CZN-HUD.zip') { 'CZN HUD/' } else { '' }
     $entries = [ordered]@{}
-    if ($name -eq 'CZN-HUD.zip') {
-        foreach ($file in $files.Keys) { $entries.Add("CZN HUD/$file", $files[$file]) }
-        $entries.Add('CZN HUD/DB/Header.png', $Header)
-    } else { $entries = $files }
+    foreach ($file in $files.Keys) { $entries.Add($prefix + $file, $files[$file]) }
     $path = Join-Path $OutputDir $name
     $zip = [IO.Compression.ZipFile]::Open($path, 'Create')
     try {

@@ -13,14 +13,21 @@ function Request($method, $path, $data = $null) {
     Invoke-RestMethod @argsForApi
 }
 if ($Tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid tag' }
-$commit = (Request GET "commits/$Tag").sha
+$commit = (Request GET "commits/refs/tags/$Tag").sha
+$manualMain = $env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and $env:GITHUB_REF -eq 'refs/heads/main'
+if ($commit -ne $env:GITHUB_SHA) {
+    # Repackage the tagged build using the workflow and artwork from main.
+    if (!$manualMain -or (Request GET 'commits/main').sha -ne $env:GITHUB_SHA) { throw 'Use the release tag or manually run from current main' }
+    $tagBuild = Request GET "contents/src/BuildInfo.json?ref=$commit"
+    $localBuild = git hash-object --no-filters src/BuildInfo.json
+    if ($LASTEXITCODE -or !$tagBuild.sha -or $tagBuild.sha -ne $localBuild) { throw 'Build does not match the release tag' }
+}
 $title = "CZN HUD $Tag"
 $notes = ".github/releases/$Tag.md"
 $body = if (Test-Path -LiteralPath $notes) { Get-Content -LiteralPath $notes -Raw } else { '' }
 $draftTag = $Tag
 if ($ReplaceId) {
-    if ($ReplaceId -notmatch '^[0-9]+$' -or $env:GITHUB_EVENT_NAME -ne 'workflow_dispatch' -or
-        $env:GITHUB_REF -ne 'refs/heads/main') { throw 'Replacement requires a release ID and a manual run from main' }
+    if ($ReplaceId -notmatch '^[0-9]+$' -or !$manualMain) { throw 'Replacement requires a release ID and a manual run from main' }
     $old = Request GET 'releases/latest'
     if ("$($old.id)" -cne $ReplaceId -or $old.tag_name -cne $Tag -or $old.name -cne $title -or $old.immutable -or
         $old.assets.Count -ne 2 -or $old.assets.name -cnotcontains 'CZN-HUD.zip' -or $old.assets.name -cnotcontains 'CZN-HUD-Update.zip') {
@@ -29,7 +36,14 @@ if ($ReplaceId) {
     $body = $old.body
     # A temporary draft name avoids a duplicate live tag. Never publish that name.
     $draftTag = "pending-$Tag-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-} elseif ($commit -ne $env:GITHUB_SHA) { throw 'Check out the release tag to create a new draft' }
+} elseif ($manualMain) {
+    try {
+        $null = Request GET "releases/tags/$Tag"
+        throw "A release already exists for $Tag"
+    } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+        if ($_.Exception.Response.StatusCode -ne 404) { throw }
+    }
+}
 $draft = Request POST releases @{tag_name=$draftTag; target_commitish=$commit; name=$title; body=$body; draft=$true}
 if (!$draft.draft -or !$draft.id) { throw 'Draft creation failed' }
 $id = $draft.id
@@ -49,7 +63,7 @@ if (!$ReplaceId) { Write-Host 'Ready for review'; return }
 # Keep the public release online until both replacement uploads have succeeded.
 $latest = Request GET 'releases/latest'
 if ($latest.id -ne $old.id -or $latest.updated_at -ne $old.updated_at -or $latest.body -cne $old.body -or
-    (Request GET "commits/$Tag").sha -ne $commit -or (Request GET 'commits/main').sha -ne $env:GITHUB_SHA) {
+    (Request GET "commits/refs/tags/$Tag").sha -ne $commit -or (Request GET 'commits/main').sha -ne $env:GITHUB_SHA) {
     throw 'Release or branch changed during preparation'
 }
 $null = Request DELETE "releases/$ReplaceId"

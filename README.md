@@ -15,7 +15,7 @@ For a new installation on 64-bit Windows, extract `CZN-HUD.zip`, open the `CZN H
 ### Updating an existing installation
 
 1. Save your changes and exit CZN HUD, Navi or Achv completely, including from the system tray.
-2. Extract `CZN-HUD-Update.zip` directly into the folder containing `CZN HUD.exe`, `CZN Achv.exe` or `CZN Navi.exe`. If Achv and Navi are in separate folders, use the Achv folder to import achievement records. Replace files with the same names and leave your data folders in place.
+2. Extract `CZN-HUD-Update.zip` directly into the folder containing `CZN HUD.exe`, `CZN Achv.exe` or `CZN Navi.exe`. If Achv and Navi are in separate folders, use the Achv folder to import achievement records. Replace files with the same names and leave your data folders in place. To keep your custom background, skip `DB/Header.png` when extracting the update.
 3. Run `CZN HUD.exe`. If **데이터 연동** (Import data) appears at the top of the window, select it to import completed seasonal achievements and choice history.
 
 Importing from Navi or Achv excludes settings and tile data. Check your records before deciding whether to clean up old files.
@@ -43,7 +43,7 @@ Windows 64비트에서 `CZN-HUD.zip`을 풀고 `CZN HUD` 폴더 안의 `CZN HUD.
 ### 기존 설치 폴더에 업데이트
 
 1. 변경 사항을 저장하고 알림 영역에서도 실행 중인 CZN HUD, Navi, Achv를 모두 종료하세요.
-2. `CZN-HUD-Update.zip`을 `CZN HUD.exe`, `CZN Achv.exe` 또는 `CZN Navi.exe`가 있는 폴더에 바로 풀고 같은 이름의 파일을 덮어쓰세요. Achv와 Navi 폴더가 따로 있다면 업적 기록이 있는 Achv 폴더에 푸세요. 기존 데이터 폴더는 그대로 두세요.
+2. `CZN-HUD-Update.zip`을 `CZN HUD.exe`, `CZN Achv.exe` 또는 `CZN Navi.exe`가 있는 폴더에 바로 풀고 같은 이름의 파일을 덮어쓰세요. Achv와 Navi 폴더가 따로 있다면 업적 기록이 있는 Achv 폴더에 푸세요. 기존 데이터 폴더는 그대로 두세요. 사용자 지정 배경을 유지하려면 압축을 풀 때 `DB/Header.png`를 건너뛰세요.
 3. `CZN HUD.exe`를 실행하세요. 상단에 **데이터 연동**이 표시되면 선택해 시즌 업적 완료 기록과 선택지 이력을 가져오세요.
 
 Navi·Achv의 설정과 타일 정보는 가져오지 않습니다. 이전 파일 정리는 기록을 확인한 뒤 선택하세요.

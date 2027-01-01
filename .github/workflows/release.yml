@@ -1,0 +1,43 @@
+name: CZN HUD release
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag, for example v3.0.0'
+        required: true
+        type: string
+      replace_id:
+        description: 'Reissue the latest release from main only if its numeric ID matches. Leave empty for a draft from a tag.'
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: czn-hud-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package signed files
+        shell: pwsh
+        run: |
+          ./.github/scripts/package.ps1 -Tag $env:VERSION_TAG -Source $PWD -Header "$PWD/dist/DB/Header.png" -OutputDir "$env:RUNNER_TEMP/packages"
+      - name: Upload both archives and prepare the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLACE_ID: ${{ inputs.replace_id }}
+        run: |
+          ./.github/scripts/release.ps1 -Tag $env:VERSION_TAG -ReplaceId $env:REPLACE_ID

@@ -8,17 +8,17 @@ Use CZN HUD to track map routes and seasonal achievements and manage your progre
 
 [User guide](https://kkooyeyeh.github.io/CZN-HUD/) · [Latest release](https://github.com/KkooYeYeh/CZN-HUD/releases/latest)
 
-### Installation
+### New installation
 
-For a new installation on 64-bit Windows, extract `CZN.HUD.zip` to an empty folder and run `CZN HUD.exe`.
+For a new installation on 64-bit Windows, extract `CZN-HUD.zip`, open the `CZN HUD` folder and run `CZN HUD.exe`.
 
-#### Updating an existing installation
+### Updating an existing installation
 
-1. Save your changes and exit CZN HUD completely, including from the system tray.
-2. Extract `CZN.HUD.zip` directly into the folder containing your existing `CZN HUD.exe`. Replace files with the same names and leave your data folders in place.
+1. Save your changes and exit CZN HUD, Navi or Achv completely, including from the system tray.
+2. Extract `CZN-HUD-Update.zip` directly into the folder containing `CZN HUD.exe`, `CZN Achv.exe` or `CZN Navi.exe`. If Achv and Navi are in separate folders, use the Achv folder to import achievement records. Replace files with the same names and leave your data folders in place.
 3. Run `CZN HUD.exe`. If **데이터 연동** (Import data) appears at the top of the window, select it to import completed seasonal achievements and choice history.
 
-The import excludes settings and tile data. Check your records before deciding whether to clean up old files.
+Importing from Navi or Achv excludes settings and tile data. Check your records before deciding whether to clean up old files.
 
 CZN HUD stores settings in `Settings.json`, shared records in `DB\common.czn`, and progress for each season in a `.czn` file under `DB\Archv`. Manually replacing an official season list can break its link to your records.
 
@@ -36,17 +36,17 @@ CZN HUD에서 맵 경로와 시즌 업적을 추적하고 시즌별 진행 기�
 
 [사용 가이드](https://kkooyeyeh.github.io/CZN-HUD/) · [최신 릴리스](https://github.com/KkooYeYeh/CZN-HUD/releases/latest)
 
-### 설치 방법
+### 신규 설치
 
-Windows 64비트에서 처음 설치할 때는 `CZN.HUD.zip`을 빈 폴더에 풀고 `CZN HUD.exe`를 실행하세요.
+Windows 64비트에서 `CZN-HUD.zip`을 풀고 `CZN HUD` 폴더 안의 `CZN HUD.exe`를 실행하세요.
 
-#### 기존 폴더에 덮어쓰기
+### 기존 설치 폴더에 업데이트
 
-1. 변경 사항을 저장하고 알림 영역에서도 CZN HUD를 완전히 종료하세요.
-2. `CZN.HUD.zip`을 기존 `CZN HUD.exe`가 있는 폴더에 바로 풀고, 같은 이름의 파일은 덮어쓰세요. 기존 데이터 폴더는 그대로 두세요.
+1. 변경 사항을 저장하고 알림 영역에서도 실행 중인 CZN HUD, Navi, Achv를 모두 종료하세요.
+2. `CZN-HUD-Update.zip`을 `CZN HUD.exe`, `CZN Achv.exe` 또는 `CZN Navi.exe`가 있는 폴더에 바로 풀고 같은 이름의 파일을 덮어쓰세요. Achv와 Navi 폴더가 따로 있다면 업적 기록이 있는 Achv 폴더에 푸세요. 기존 데이터 폴더는 그대로 두세요.
 3. `CZN HUD.exe`를 실행하세요. 상단에 **데이터 연동**이 표시되면 선택해 시즌 업적 완료 기록과 선택지 이력을 가져오세요.
 
-이전 버전의 설정과 타일 정보는 연동되지 않습니다. 이전 파일 정리는 기록을 확인한 뒤 선택하세요.
+Navi·Achv의 설정과 타일 정보는 가져오지 않습니다. 이전 파일 정리는 기록을 확인한 뒤 선택하세요.
 
 설정은 `Settings.json`, 공통 기록은 `DB\common.czn`, 시즌별 진행 기록은 `DB\Archv`의 `.czn`에 저장됩니다. 공식 목록을 직접 덮어쓰면 기록과 연결되지 않을 수 있습니다.
 
